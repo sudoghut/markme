@@ -371,3 +371,57 @@ export function innerEdgeSegments(
   flush();
   return out;
 }
+
+// ---------------------------------------------------------------------------
+// 视图行解析与快照下限（不做 I/O，所以放在这里、能被 node:test 直接测）
+// ---------------------------------------------------------------------------
+
+const STATUSES: ReadonlySet<string> = new Set<Status>([
+  "ok",
+  "insufficient_history",
+  "missing_session",
+  "missing_ohlc",
+  "bad_bar",
+  "source_mismatch",
+  "fetch_failed",
+  "fit_failed",
+]);
+
+export type RawRow = Record<string, unknown>;
+
+function numArray(v: unknown): (number | null)[] {
+  if (!Array.isArray(v) || v.length !== 30) throw new Error("分位数数组长度不是 30");
+  return v.map((x) => (x === null ? null : Number(x)));
+}
+
+/** 视图的一行 → `DistRow`。形状不对就抛（由 `loadDistribution` 折成 unavailable，不画错数）。 */
+export function parseRow(r: RawRow): DistRow {
+  const status = r.status;
+  if (!Array.isArray(status) || status.length !== 30 || !status.every((s) => STATUSES.has(String(s)))) {
+    throw new Error(`${String(r.symbol)} 的状态数组不合法`);
+  }
+  return {
+    symbol: String(r.symbol),
+    date: String(r.date),
+    spec_hash: String(r.spec_hash),
+    close_used: r.close_used === null || r.close_used === undefined ? null : Number(r.close_used),
+    status: status as Status[],
+    q025: numArray(r.q025),
+    q10: numArray(r.q10),
+    q25: numArray(r.q25),
+    q75: numArray(r.q75),
+    q90: numArray(r.q90),
+    q975: numArray(r.q975),
+  };
+}
+
+
+/** 快照里 h = 1..30 的技能下限（§5.3 色带）。缺任何一个期限就抛。 */
+export function bandLowers(points: { h: number; lo: number }[]): number[] {
+  const byH = new Map(points.map((p) => [p.h, p.lo]));
+  return Array.from({ length: 30 }, (_, i) => {
+    const v = byH.get(i + 1);
+    if (typeof v !== "number") throw new Error(`distribution_evidence.yaml 缺 h=${i + 1} 的技能下限`);
+    return v;
+  });
+}

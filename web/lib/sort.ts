@@ -51,6 +51,8 @@ export type SortableRow = {
   metrics: MetricRow | null;
   spark: number[];
   latestClose: number | null;
+  /** 收益分布列的排序值：10 日 80% 区间宽度（简单收益）；没有就是 `null`（沉底）。 */
+  distWidth?: number | null;
 };
 
 /**
@@ -89,6 +91,7 @@ function sortValue(row: SortableRow, key: string): number | string | null {
   if (m === null) return null;
 
   if (key === "close") return row.latestClose;
+  if (key === "dist_width") return row.distWidth ?? null;
   if (key === "spark_change") return sparkChange(row.spark);
   if (key === "next_event") return nextEvent(m)?.days ?? null;
   return metricValue(m, key);

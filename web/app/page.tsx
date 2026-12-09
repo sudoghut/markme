@@ -6,12 +6,27 @@
  * 而且烧的是 Vercel 的 ISR 额度 —— 在这个项目里它比 Supabase 的额度
  * **更可能先触顶**。
  */
-import { PoolTable, type Row } from "@/components/PoolTable";
+import { PoolTable, type DistColumn, type Row } from "@/components/PoolTable";
+import { DistributionArray, DistributionUnavailable } from "@/components/Distribution";
 import { RepoLink } from "@/components/RepoLink";
 import { RatesStrip } from "@/components/RatesStrip";
 import { TopThree } from "@/components/TopThree";
 import { EmptyDatabase, PreliminaryBadge, StaleBanner, failClosed } from "@/components/States";
-import { app, metrics as metricSpecs, strength, universe } from "@/lib/config";
+import { app, distribution as distCfg, evidence, metrics as metricSpecs, strength, universe } from "@/lib/config";
+import {
+  DRIFT_NOTE,
+  TABLE_HORIZON,
+  cardState,
+  coverageUsable,
+  okPrefix,
+  pctFromLog,
+  quantilesAt,
+  rulerHalfWidth,
+  width80,
+  yRange,
+  type DistRow,
+} from "@/lib/distribution";
+import { loadDistribution } from "@/lib/distributionData";
 import { loadRates } from "@/lib/ratesData";
 import { poolColumns } from "@/lib/columns";
 import { parseSort, sortRows } from "@/lib/sort";
@@ -72,6 +87,8 @@ export default async function Dashboard({
   // 利率窄条（docs/add-rate-policy.md）：**软失败**，永不抛、永不 `failClosed`。
   // 先发起、最后才 await —— 它与下面的价格读取互不依赖。
   const ratesPromise = loadRates(R, today);
+  // 收益分布（docs/add-return-distribution.md §5.5）：同样软失败、先发起后 await。
+  const distPromise = loadDistribution(R);
 
   const symbols = await rest<SymbolRow>("symbols?select=symbol,name,type,enabled&enabled=eq.true&order=symbol", R);
   if (!symbols.ok) failClosed(symbols.reason, symbols.status);
@@ -127,6 +144,9 @@ export default async function Dashboard({
     }
   }
 
+  const dist = await distPromise;
+  const distBySymbol = new Map<string, DistRow>(dist.kind === "ok" ? dist.rows.map((r) => [r.symbol, r]) : []);
+
   const unsorted: Row[] = symbols.rows.map((s) => {
     const p = latestPrice.get(s.symbol);
     // **只有当天的价格才算「最新价」。**
@@ -150,6 +170,7 @@ export default async function Dashboard({
       // §3.0 规则 3：Stooq 行的 close 是 NULL → 显示复权价并加角标。
       latestClose: fresh ? (p.close ?? p.adj_close) : null,
       closeIsAdjusted: fresh ? p.close === null : false,
+      ...distFields(distBySymbol.get(s.symbol), !(fresh && m !== null)),
     };
   });
 
@@ -158,7 +179,11 @@ export default async function Dashboard({
   const extraColumns = metricSpecs
     .filter((m) => m.core !== true)
     .map((m) => ({ id: m.id, label: m.display.label, format: m.display.format }));
-  const sort = parseSort(params, poolColumns(extraColumns));
+  const distColumn = buildDistColumn(dist, unsorted, asOf);
+  const sort = parseSort(
+    params,
+    poolColumns(extraColumns, distColumn ? { subline: distColumn.subline, titleExtra: distColumn.titleExtra } : null),
+  );
   const rows = sortRows(unsorted, sort);
 
   // 顶部黄条（§10.6）。亮不亮只看 `daysBehind`，理由见 `lib/market.ts`
@@ -204,6 +229,7 @@ export default async function Dashboard({
             sort={sort}
             path="/"
             params={params}
+            dist={distColumn}
           />
         </section>
 
@@ -214,6 +240,34 @@ export default async function Dashboard({
           squeakK={strength.squeak_k ?? 0.1}
           topN={strength.top_n}
         />
+
+        {dist.kind === "hidden" ? null : dist.kind === "unavailable" ? (
+          <DistributionUnavailable />
+        ) : (
+          (() => {
+            const shown = rows.map((r) => distBySymbol.get(r.symbol)).filter((r): r is DistRow => r !== undefined);
+            const M = yRange(shown);
+            const d = dist.rows[0]?.date ?? null;
+            const orderCol = poolColumns(extraColumns, distColumn ? { subline: "", titleExtra: "" } : null).find(
+              (c) => c.id === sort.key,
+            );
+            return (
+              <DistributionArray
+                items={rows.map((r) => ({
+                  symbol: r.symbol,
+                  row: distBySymbol.get(r.symbol),
+                  top3: r.rank?.in_top_n === true,
+                  poolMissing: r.metrics === null,
+                }))}
+                M={M}
+                Msym={widestSymbol(shown)}
+                skill={evidence.blocks.skill.by_horizon}
+                orderLabel={`按${orderCol?.label ?? "代码"}${sort.dir === "asc" ? "升序" : "降序"}`}
+                staleD={d !== null && d !== asOf ? d : null}
+              />
+            );
+          })()
+        )}
 
         <footer className="mt-10 border-t border-ink-800 pt-4 text-xs leading-relaxed text-zinc-600">
           <a href="/methodology" className="text-zinc-400 underline underline-offset-2">方法论与口径</a>
@@ -226,4 +280,58 @@ export default async function Dashboard({
       </main>
     </>
   );
+}
+
+/** 一行的分布字段（§4）：10 日分位数、宽度（排序用）、非理想态短句。 */
+function distFields(row: DistRow | undefined, poolMissing: boolean): Pick<Row, "dist" | "distCell" | "distWidth"> {
+  const st = cardState(row, poolMissing);
+  const q = st.kind === "ok" && st.upTo >= TABLE_HORIZON && row ? quantilesAt(row, TABLE_HORIZON) : null;
+  return {
+    dist: q,
+    distCell: st.kind === "gray" ? st.cell : q === null ? "历史不足" : null,
+    distWidth: q ? width80(q) : null,
+  };
+}
+
+/** 表格列的整列状态（§4.2、§4.5）。 */
+function buildDistColumn(
+  dist: Awaited<ReturnType<typeof loadDistribution>>,
+  rows: Row[],
+  asOf: string,
+): DistColumn {
+  if (dist.kind === "hidden") return null;
+  if (dist.kind === "unavailable") {
+    return { mode: "unavailable", L: null, subline: "分布暂不可用", titleExtra: DRIFT_NOTE, caption: "收益区间：分布暂不可用" };
+  }
+  const L = rulerHalfWidth(rows.map((r) => r.dist ?? null));
+  const d = dist.rows[0]?.date;
+  const notes: string[] = [];
+  if (L !== null) notes.push(`尺 ${pctFromLog(-L)} … ${pctFromLog(L)}`);
+  const verified = coverageUsable(
+    evidence.blocks.coverage,
+    distCfg.spec_hash,
+    dist.rows.map((r) => r.spec_hash),
+  );
+  if (!verified) notes.push("覆盖率未验证");
+  if (d && d !== asOf) notes.push(`按 ${d} 收盘`);
+  const subline = notes.join(" · ");
+  return { mode: "ok", L, subline, titleExtra: DRIFT_NOTE, caption: `收益区间：${subline}。${DRIFT_NOTE}` };
+}
+
+/** 决定纵轴量程的那只（§5.2「由 MU 决定」）。 */
+function widestSymbol(rows: DistRow[]): string | null {
+  let best: string | null = null;
+  let m = -1;
+  for (const r of rows) {
+    for (let h = 1; h <= okPrefix(r); h++) {
+      const q = quantilesAt(r, h);
+      if (!q) continue;
+      const v = Math.max(Math.abs(q.q025), Math.abs(q.q975));
+      if (v > m) {
+        m = v;
+        best = r.symbol;
+      }
+    }
+  }
+  return best;
 }

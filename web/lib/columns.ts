@@ -28,6 +28,10 @@ export type PoolColumn = {
    * 写出来是因为「按你看不见的量排序」是一种安静的欺骗。
    */
   sortNote?: string;
+  /** 排序链接 `title` 在 `sortNote` 之后再接的一句（只进悬停，不进 `sr-only`；分布列的漂移声明）。 */
+  titleExtra?: string;
+  /** 表头第二行（在 `<a>` 之外、`aria-hidden`；同样的内容由表格 `<caption>` 承载）。 */
+  subline?: string;
 };
 
 /** 手工策展的那几列（§10.4：不是所有数字都该是数字）。 */
@@ -45,6 +49,23 @@ const CURATED: PoolColumn[] = [
 
 export type ExtraColumn = { id: string; label: string; format: string };
 
-export function poolColumns(extraColumns: ExtraColumn[] = []): PoolColumn[] {
-  return [...CURATED, ...extraColumns.map((c) => ({ id: c.id, label: c.label }))];
+/** 收益分布列（docs/add-return-distribution.md §4）。`hidden` 时不出现，于是排序白名单里也没有它。 */
+export const DIST_COLUMN_ID = "dist_width";
+
+export function poolColumns(
+  extraColumns: ExtraColumn[] = [],
+  dist: { subline: string; titleExtra: string } | null = null,
+): PoolColumn[] {
+  const curated = CURATED.slice();
+  if (dist) {
+    const at = curated.findIndex((c) => c.id === "next_event");
+    curated.splice(at, 0, {
+      id: DIST_COLUMN_ID,
+      label: "10日 80% 区间",
+      sortNote: "按区间宽度排序",
+      titleExtra: dist.titleExtra,
+      subline: dist.subline,
+    });
+  }
+  return [...curated, ...extraColumns.map((c) => ({ id: c.id, label: c.label }))];
 }
