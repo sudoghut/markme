@@ -171,7 +171,7 @@ export function rulerHalfWidth(qs: (Quantiles | null)[]): number | null {
     any = true;
     m = Math.max(m, reach(q));
   }
-  if (!any) return null;
+  if (!any || !Number.isFinite(m)) return null;
   return Math.max(0.05, Math.ceil(m / 0.05 - 1e-9) * 0.05);
 }
 
