@@ -170,3 +170,26 @@ def test_no_final_day(monkeypatch: Any) -> None:
         budget=_Budget(),
     )
     assert rep.skipped and rep.exit_code == 0
+
+
+def test_any_nonfinite_horizon_fails_all_30(monkeypatch: Any) -> None:
+    """任何一个期限拟合出非有限值，30 个期限一律 fit_failed，且全为 NULL。"""
+    import numpy as np
+
+    from pipeline.distribution.model import TAUS, Forecast
+
+    good = {k: np.linspace(-0.1, 0.1, len(TAUS)) for k in ("y", "U", "D")}
+    touch = {"up5": 0.3, "up10": 0.1, "dn5": 0.3, "dn10": 0.1}
+
+    def fake_all(_w: Any) -> dict[int, Forecast]:
+        out = {h: Forecast("ok", 0.02, good, touch) for h in HORIZONS}
+        out[17] = Forecast("ok", float("nan"), good, touch)
+        return out
+
+    monkeypatch.setattr(R, "forecast_all", fake_all)
+    rows, status = R.rows_for_symbol(
+        "AAPL", date(2026, 12, 8), "ok", window=pd.DataFrame(), close_used=1.0, spec_hash="0" * 64
+    )
+    assert status == "fit_failed"
+    assert len(rows) == 30
+    assert all(r["status"] == "fit_failed" and r["q50"] is None for r in rows)
