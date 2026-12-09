@@ -55,6 +55,8 @@ _Q_COLS = ("q025", "q05", "q10", "q25", "q50", "q75", "q90", "q95", "q975")
 _OK_STATUSES = frozenset({"ok", "insufficient_history"})
 #: 往回看多少个日历日去凑够交易日（1,400 个交易日 ≈ 2,030 个日历日，留余量）。
 _CALENDAR_SPAN_FACTOR = 1.6
+#: 次日上午复核的时刻（ET，D+1 日）：那时供应商早已结算完 D 的 O/H/L（§2.4 规则 1）。
+RECHECK_AT = time(9, 0)
 
 
 @dataclass
@@ -193,11 +195,18 @@ def run_distribution(
         if now < cutoff:
             report.skipped = f"{d} 的供应商结算时刻 {vendor_deadline} ET 还没到"
             return report
-    done = terminal_symbols_for(conn, d, cfg.spec_hash, symbols)
+    # 次日上午复核（§2.4 规则 1）：D+1 日 RECHECK_AT 之后，晚间算出的行要再算一次才是终态。
+    recheck_at = datetime.combine(d + timedelta(days=1), RECHECK_AT, tzinfo=ET)
+    after = recheck_at if now is not None and now >= recheck_at else None
+    done = terminal_symbols_for(conn, d, cfg.spec_hash, symbols, computed_after=after)
     pending = [s for s in symbols if s not in done]
     if not pending:
         report.skipped = f"{d} 的分布已经写过，且全部是终态（spec_hash 相同）"
         return report
+    # 复核中的标的（晚间已有终态行）：新结果若是可重试状态，不覆盖晚间的行。
+    rechecking = (
+        terminal_symbols_for(conn, d, cfg.spec_hash, pending) if after is not None else set()
+    )
 
     sessions = sessions_until(calendar, d, cfg.lookback_bars)
     bud = budget or RequestBudget(
@@ -226,12 +235,20 @@ def run_distribution(
         report.statuses[sym] = final
         if w.detail:
             report.details[sym] = w.detail
+        if sym in rechecking and final not in _OK_STATUSES:
+            report.details[sym] = (
+                report.details.get(sym, "") + "（复核失败，保留晚间的行）"
+            ).lstrip()
+            continue
         all_rows += rows
 
     # 整批请求瞬时失败（本跑所有标的都是 fetch_failed）：不写任何行、非零退出，视图停在上一个 D，
     # 而不是切到一个全灰的新 D（§8「写入」）。
     if report.statuses and all(st == "fetch_failed" for st in report.statuses.values()):
         report.skipped_write = "本跑所有标的都是 fetch_failed，不写行"
+        return report
+    if not all_rows:
+        report.skipped_write = "复核全部失败，保留晚间的行"
         return report
     with data_transaction(conn):
         report.rows = upsert_distribution(conn, all_rows)

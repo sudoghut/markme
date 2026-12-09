@@ -31,7 +31,7 @@ import json
 from collections.abc import Iterable, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Literal
 
 import psycopg
@@ -655,18 +655,29 @@ def closes_on(conn: psycopg.Connection[Any], day: date) -> dict[str, float | Non
 
 
 def terminal_symbols_for(
-    conn: psycopg.Connection[Any], day: date, spec_hash: str, symbols: Sequence[str]
+    conn: psycopg.Connection[Any],
+    day: date,
+    spec_hash: str,
+    symbols: Sequence[str],
+    computed_after: datetime | None = None,
 ) -> set[str]:
     """``symbols``（启用标的）里，``day`` 已经有齐 30 行、``spec_hash`` 相同且全部是终态的那些
-    （§2.2：只重算非终态的标的，终态的行不动；停用标的不参与判定）。"""
+    （§2.2：只重算非终态的标的，终态的行不动；停用标的不参与判定）。
+
+    ``computed_after`` 给出时，还要求 30 行都不早于它算出（§2.4 规则 1 的次日上午复核：
+    晚间算出的行只是暂定终态）。"""
+    sql = (
+        "select symbol from distribution_daily "
+        "where date = %s and spec_hash = %s and symbol = any(%s) "
+        "group by symbol "
+        "having count(*) = 30 and bool_and(status in ('ok', 'insufficient_history'))"
+    )
+    params: list[Any] = [day, spec_hash, list(symbols)]
+    if computed_after is not None:
+        sql += " and min(computed_at) >= %s"
+        params.append(computed_after)
     with conn.cursor() as cur:
-        cur.execute(
-            "select symbol from distribution_daily "
-            "where date = %s and spec_hash = %s and symbol = any(%s) "
-            "group by symbol "
-            "having count(*) = 30 and bool_and(status in ('ok', 'insufficient_history'))",
-            (day, spec_hash, list(symbols)),
-        )
+        cur.execute(sql, params)
         return {str(r[0]) for r in cur.fetchall()}
 
 

@@ -43,7 +43,9 @@ def _patch(
     written: list[list[dict[str, Any]]] = []
     monkeypatch.setattr(R, "price_date_flags", lambda conn, since: flags)
     monkeypatch.setattr(R, "closes_on", lambda conn, d: closes)
-    monkeypatch.setattr(R, "terminal_symbols_for", lambda conn, d, h, syms: done)
+    monkeypatch.setattr(
+        R, "terminal_symbols_for", lambda conn, d, h, syms, computed_after=None: done & set(syms)
+    )
     monkeypatch.setattr(R, "sessions_until", lambda cal, d, n: sessions[-n:])
 
     def upsert(conn: Any, rows: list[dict[str, Any]]) -> int:
@@ -274,3 +276,52 @@ def test_no_d_before_vendor_deadline(monkeypatch: Any) -> None:
     assert early.skipped and early.exit_code == 0 and written == []
     late = _run(None, _cfg(1400), ["AAA"], now=datetime.combine(d, time(22, 31), tzinfo=ET), **kw)
     assert not late.skipped and late.statuses == {"AAA": "ok"} and len(written) == 1
+
+
+def test_morning_recheck(monkeypatch: Any) -> None:
+    """§2.4 规则 1：D+1 日 09:00 ET 之后，晚间算出的行要复核一次；复核失败不覆盖晚间的行。"""
+    from datetime import datetime, time, timedelta
+
+    from pipeline.calendar_gate import ET
+
+    s = _sessions(1400)
+    d = s[-1]
+    raw = pd.concat([_raw(s, "AAA", 1), _raw(s, "BBB", 2)], ignore_index=True)
+    closes = {
+        sym: round(float(raw[(raw.symbol == sym) & (raw.date == d)]["close"].iloc[0]), 4)
+        for sym in ("AAA", "BBB")
+    }
+    written = _patch(monkeypatch, flags=[(d, False)], closes=closes, done=set(), sessions=s)
+    evening_done = {"AAA", "BBB"}  # 晚间都已是终态
+
+    def terminal(conn: Any, dd: Any, h: Any, syms: Any, computed_after: Any = None) -> set[str]:
+        # 晚间算的行早于复核时刻：带 computed_after 时都不算终态。
+        return set() if computed_after is not None else evening_done & set(syms)
+
+    monkeypatch.setattr(R, "terminal_symbols_for", terminal)
+    kw: dict[str, Any] = dict(
+        today=d + timedelta(days=1), calendar=None, budget=_Budget(), vendor_deadline=time(22, 30)
+    )
+    # 夜里（复核时刻之前）：晚间行就是终态，不重算。
+    night = _run(
+        None,
+        _cfg(1400),
+        ["AAA", "BBB"],
+        now=datetime.combine(d, time(23, 0), tzinfo=ET),
+        fetch=lambda *a: (_ for _ in ()).throw(AssertionError("不该抓取")),
+        **kw,
+    )
+    assert night.skipped and written == []
+    # 次日上午：复核；BBB 这次抓不到 —— 不覆盖它的晚间行，AAA 照常写。
+    only_aaa = raw[raw.symbol == "AAA"]
+    morning = _run(
+        None,
+        _cfg(1400),
+        ["AAA", "BBB"],
+        now=datetime.combine(d + timedelta(days=1), time(9, 30), tzinfo=ET),
+        fetch=lambda syms, a, b: only_aaa,
+        **kw,
+    )
+    assert morning.statuses == {"AAA": "ok", "BBB": "fetch_failed"}
+    assert {r["symbol"] for r in written[0]} == {"AAA"}
+    assert morning.exit_code == 1
