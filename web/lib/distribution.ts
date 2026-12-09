@@ -1,0 +1,338 @@
+/**
+ * 收益分布板块的**纯逻辑**（docs/add-return-distribution.md §4、§5、§7）。
+ *
+ * 组件只负责把这里算好的数画出来；几何、配色、文案、状态判断全在这里，用 `node:test` 逐条断言
+ * （`lib/distribution.test.ts`）—— 同 `lib/rates.ts` 的做法：逻辑放在组件里就只能靠肉眼验收。
+ *
+ * 口径提醒（§0.1）：
+ * - **不出方向**：这里没有任何函数读 `q50` 或触及概率；视图本来也不提供（§8）。
+ * - 刻度与条用**对数收益**；印出来的标签与数字用**简单收益**（`exp(x) − 1`）。
+ */
+
+// ---------------------------------------------------------------------------
+// 视图行（`v_distribution_latest`，§8）
+// ---------------------------------------------------------------------------
+
+export const HORIZONS = Array.from({ length: 30 }, (_, i) => i + 1);
+export const TABLE_HORIZON = 10;
+
+export type Status =
+  | "ok"
+  | "insufficient_history"
+  | "missing_session"
+  | "missing_ohlc"
+  | "bad_bar"
+  | "source_mismatch"
+  | "fetch_failed"
+  | "fit_failed";
+
+/** 视图一行：每个标的一行，数组按期限 1..30 排好（下标 0 = 1 日）。 */
+export type DistRow = {
+  symbol: string;
+  date: string;
+  spec_hash: string;
+  close_used: number | null;
+  status: Status[];
+  q025: (number | null)[];
+  q10: (number | null)[];
+  q25: (number | null)[];
+  q75: (number | null)[];
+  q90: (number | null)[];
+  q975: (number | null)[];
+};
+
+/** 一个期限的六个画图分位数（对数收益）。 */
+export type Quantiles = { q025: number; q10: number; q25: number; q75: number; q90: number; q975: number };
+
+/** 第 h 期（1..30）的分位数；该期不是 ok 或有任一缺失时为 `null`。 */
+export function quantilesAt(row: DistRow, h: number): Quantiles | null {
+  const i = h - 1;
+  if (row.status[i] !== "ok") return null;
+  const q = {
+    q025: row.q025[i],
+    q10: row.q10[i],
+    q25: row.q25[i],
+    q75: row.q75[i],
+    q90: row.q90[i],
+    q975: row.q975[i],
+  };
+  for (const v of Object.values(q)) if (typeof v !== "number" || !Number.isFinite(v)) return null;
+  return q as Quantiles;
+}
+
+/** 连续可用的期限数（§5.5：在第一个非 ok 期限处截断扇面）。0 = 一个都没有。 */
+export function okPrefix(row: DistRow): number {
+  let n = 0;
+  for (const h of HORIZONS) {
+    if (quantilesAt(row, h) === null) break;
+    n = h;
+  }
+  return n;
+}
+
+// ---------------------------------------------------------------------------
+// 非理想态（§5.5）
+// ---------------------------------------------------------------------------
+
+export type CardState =
+  | { kind: "ok"; upTo: number }
+  | { kind: "gray"; text: string; cell: string };
+
+/**
+ * 一个标的的卡片与表格单元该怎么画。`row` 为 `undefined` 表示该标的在 D 日没有分布行；
+ * `poolRowMissing` 为 `true` 表示全池表格里这一行本身就是「数据缺失」。
+ */
+export function cardState(row: DistRow | undefined, poolRowMissing: boolean): CardState {
+  if (poolRowMissing) return { kind: "gray", text: "数据缺失", cell: "数据缺失" };
+  if (!row) return { kind: "gray", text: "分布未更新", cell: "未更新" };
+  const upTo = okPrefix(row);
+  if (upTo > 0) return { kind: "ok", upTo };
+  const s = row.status[0];
+  switch (s) {
+    case "insufficient_history":
+      return { kind: "gray", text: "历史不足（满 30 日需 1,312 根）", cell: "历史不足" };
+    case "missing_session":
+    case "missing_ohlc":
+    case "bad_bar":
+      return { kind: "gray", text: "数据有缺口或异常，今日不出分布", cell: "数据异常" };
+    case "source_mismatch":
+      return { kind: "gray", text: "收盘价对不上，今日不出分布", cell: "对账失败" };
+    default:
+      // fetch_failed / fit_failed，以及 ok 却有缺失值（不该发生，按计算失败处理，不画错数）
+      return { kind: "gray", text: "今日计算失败", cell: "计算失败" };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 数字与文案
+// ---------------------------------------------------------------------------
+
+const MINUS = "−";
+
+/** 对数收益 → 简单收益百分比文本，带常驻符号与真减号，`digits` 位小数。 */
+export function pctFromLog(x: number, digits = 0): string {
+  const r = Math.expm1(x) * 100;
+  const body = Math.abs(r).toFixed(digits);
+  if (Number(body) === 0) return `${body}%`;
+  return `${r > 0 ? "+" : MINUS}${body}%`;
+}
+
+/** 80% 区间的宽度（简单收益，`exp(q90) − exp(q10)`），「宽 10.7%」里的那个数（§4.2）。 */
+export function width80(q: Quantiles): number {
+  return Math.exp(q.q90) - Math.exp(q.q10);
+}
+
+export function widthText(q: Quantiles): string {
+  return `宽 ${(width80(q) * 100).toFixed(1)}%`;
+}
+
+/** 漂移声明（§0.1 第 1 条），阵列说明、表格 caption、排序链接 title 共用这一句。 */
+export const DRIFT_NOTE = "区间含过去五年的平均漂移，且按百分比印出时上沿天然更长；不对称不是方向预测";
+
+// ---------------------------------------------------------------------------
+// 表格列：对称对数尺（§4.2）
+// ---------------------------------------------------------------------------
+
+/** 尺子半宽 L：池内 10 日 `max(|q025|, |q975|)`，向上取整到 0.05 的倍数；没有 ok 行时为 `null`。 */
+export function rulerHalfWidth(qs: (Quantiles | null)[]): number | null {
+  let m = 0;
+  let any = false;
+  for (const q of qs) {
+    if (!q) continue;
+    any = true;
+    m = Math.max(m, Math.abs(q.q025), Math.abs(q.q975));
+  }
+  if (!any) return null;
+  return Math.ceil(m / 0.05 - 1e-9) * 0.05;
+}
+
+/** 尺子上的位置（0..1）：对数值 x 在 [−L, L] 里。 */
+export function rulerPos(x: number, L: number): number {
+  return Math.min(1, Math.max(0, (x + L) / (2 * L)));
+}
+
+// ---------------------------------------------------------------------------
+// 小图几何（§5.2、§7）：136×112 的固定 SVG
+// ---------------------------------------------------------------------------
+
+export const CARD = {
+  w: 136,
+  h: 112,
+  left: 36,
+  plotW: 96,
+  right: 4,
+  top: 8,
+  plotH: 80,
+  /** 分隔线（1px）落在 .5 坐标上（§7），避免糊成 2px。 */
+  sepY: 94.5,
+  bandY: 95,
+  bandH: 3,
+  tickY: 108,
+} as const;
+
+/** √h 刻度：期限 h 在绘图区里的 x（像素）。 */
+export function xAt(h: number): number {
+  const t = (Math.sqrt(h) - 1) / (Math.sqrt(30) - 1);
+  return CARD.left + t * CARD.plotW;
+}
+
+/** 色带第 h 段的左右边界：与相邻期限位置的中点（h=1 从左缘起、h=30 到右缘止）。 */
+export function bandSegment(h: number): [number, number] {
+  const lo = h === 1 ? CARD.left : (xAt(h - 1) + xAt(h)) / 2;
+  const hi = h === 30 ? CARD.left + CARD.plotW : (xAt(h) + xAt(h + 1)) / 2;
+  return [lo, hi];
+}
+
+/** 纵轴量程 M：池内所有 ok 期限 `max(|q025|, |q975|)` 再留 10%；没有 ok 行时为 `null`（§5.2）。 */
+export function yRange(rows: DistRow[]): number | null {
+  let m = 0;
+  let any = false;
+  for (const r of rows) {
+    for (const h of HORIZONS) {
+      const q = quantilesAt(r, h);
+      if (!q) continue;
+      any = true;
+      m = Math.max(m, Math.abs(q.q025), Math.abs(q.q975));
+    }
+  }
+  return any ? m * 1.1 : null;
+}
+
+/** 对数收益 x 在绘图区里的 y（像素，向上为正）。 */
+export function yAt(x: number, M: number): number {
+  return CARD.top + (CARD.plotH / 2) * (1 - x / M);
+}
+
+/** 坐标取整到 0.5px（§7）。 */
+export function half(v: number): number {
+  return Math.round(v * 2) / 2;
+}
+
+/** 纵轴五个刻度：值（对数）与标签（简单收益）。 */
+export function yTicks(M: number): { x: number; label: string }[] {
+  return [M, M / 2, 0, -M / 2, -M].map((x) => ({ x, label: x === 0 ? "0%" : pctFromLog(x) }));
+}
+
+/** 第 upTo 期以内，一层带子（lo/hi 两条分位数）的闭合多边形 `points`。 */
+export function bandPolygon(
+  row: DistRow,
+  upTo: number,
+  lo: keyof Quantiles,
+  hi: keyof Quantiles,
+  M: number,
+): string {
+  const top: string[] = [];
+  const bottom: string[] = [];
+  for (let h = 1; h <= upTo; h++) {
+    const q = quantilesAt(row, h);
+    if (!q) break;
+    top.push(`${half(xAt(h))},${half(yAt(q[hi], M))}`);
+    bottom.unshift(`${half(xAt(h))},${half(yAt(q[lo], M))}`);
+  }
+  return [...top, ...bottom].join(" ");
+}
+
+/** 一条外缘折线 `points`。 */
+export function edgeLine(row: DistRow, upTo: number, key: keyof Quantiles, M: number): string {
+  const pts: string[] = [];
+  for (let h = 1; h <= upTo; h++) {
+    const q = quantilesAt(row, h);
+    if (!q) break;
+    pts.push(`${half(xAt(h))},${half(yAt(q[key], M))}`);
+  }
+  return pts.join(" ");
+}
+
+// ---------------------------------------------------------------------------
+// 配色（§7）
+// ---------------------------------------------------------------------------
+
+export const COLORS = {
+  ink950: "#0b0d10",
+  ink800: "#1a1f26",
+  ink700: "#252b34",
+  zinc200: "#e4e4e7",
+  zinc300: "#d4d4d8",
+  zinc400: "#a1a1aa",
+  zinc500: "#71717a",
+  /** 带子填充：zinc-400 以 0.05 / 0.10 / 0.16 合成到 ink-950 上（不透明，§7）。 */
+  fill95: "#121418",
+  fill80: "#1a1c1f",
+  fill50: "#232529",
+} as const;
+
+function hexToRgb(h: string): [number, number, number] {
+  const n = parseInt(h.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function rgbToHex([r, g, b]: [number, number, number]): string {
+  return `#${[r, g, b].map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** 合成：前景 `fg` 以不透明度 `a` 叠在 `bg` 上。 */
+export function composite(fg: string, a: number, bg: string): string {
+  const f = hexToRgb(fg);
+  const b = hexToRgb(bg);
+  return rgbToHex([0, 1, 2].map((i) => f[i]! * a + b[i]! * (1 - a)) as [number, number, number]);
+}
+
+/** 色带的插值参数：`clamp(下限 / 0.025, 0, 1)`；下限 ≤ 0（区间跨 0）一律 0（§5.3）。 */
+export function bandParam(lower: number): number {
+  if (!Number.isFinite(lower) || lower <= 0) return 0;
+  return Math.min(1, lower / 0.025);
+}
+
+/** 色带颜色：`ink-700` → `zinc-300` 线性插值。 */
+export function bandColor(t: number): string {
+  const a = hexToRgb(COLORS.ink700);
+  const b = hexToRgb(COLORS.zinc300);
+  return rgbToHex([0, 1, 2].map((i) => a[i]! + (b[i]! - a[i]!) * t) as [number, number, number]);
+}
+
+/** 点纹在一段宽 `w` 像素、高 3px 的色带里的实际覆盖率（1px 点、横纵间距 3px、从段左缘对齐）。 */
+export function dotCoverage(x0: number, x1: number): number {
+  const w = x1 - x0;
+  if (w <= 0) return 0;
+  // 点的横坐标：3 的倍数落在 [x0, x1) 里的个数；色带 3px 高里有 1 行点。
+  const first = Math.ceil(x0 / 3) * 3;
+  const nx = first < x1 ? Math.floor((x1 - 1e-9 - first) / 3) + 1 : 0;
+  return nx / (w * CARD.bandH);
+}
+
+/**
+ * 构建期亮度核验（§5.3）：h = 1、2 两段叠点纹后的插值参数，各自都必须高于 h ≥ 3 各段的最大值。
+ * 返回失败说明，通过时返回 `null`。快照是人工照抄的，失败发生在照抄的那个 PR 的构建里。
+ */
+export function checkBandBrightness(lowerByH: number[]): string | null {
+  const t = lowerByH.map(bandParam);
+  const rest = Math.max(...t.slice(2));
+  for (const h of [1, 2]) {
+    const [a, b] = bandSegment(h);
+    const eff = t[h - 1]! * (1 - dotCoverage(a, b));
+    if (!(eff > rest)) {
+      return `色带亮度核验失败：h=${h} 叠点纹后 ${eff.toFixed(3)} 不高于 h≥3 的最大值 ${rest.toFixed(3)}`;
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// 快照钥匙（§3.2）
+// ---------------------------------------------------------------------------
+
+export type CoverageBlock = { anchor: string; spec_hash: string };
+
+/**
+ * 覆盖率能不能印：`anchor = close`，且三个 `spec_hash` 相等（快照的、配置的、正在展示的行的）。
+ * 不满足就退回「未验证」—— 宁可少说，不可错配。
+ */
+export function coverageUsable(
+  block: CoverageBlock | undefined,
+  configHash: string,
+  rowHashes: string[],
+): boolean {
+  if (!block || block.anchor !== "close") return false;
+  if (block.spec_hash !== configHash) return false;
+  return rowHashes.length > 0 && rowHashes.every((h) => h === configHash);
+}
