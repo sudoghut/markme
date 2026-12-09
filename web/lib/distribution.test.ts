@@ -1,0 +1,210 @@
+/**
+ * `lib/distribution.ts` 的测试（`npm test`，Node 内置 `node:test`）。
+ * 数字都对着 docs/add-return-distribution.md §4、§5、§7 里写明的值。
+ */
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import {
+  CARD,
+  COLORS,
+  bandColor,
+  bandParam,
+  bandPolygon,
+  bandSegment,
+  cardState,
+  checkBandBrightness,
+  composite,
+  coverageUsable,
+  dotCoverage,
+  okPrefix,
+  pctFromLog,
+  quantilesAt,
+  rulerHalfWidth,
+  rulerPos,
+  width80,
+  widthText,
+  xAt,
+  yAt,
+  yRange,
+  yTicks,
+  type DistRow,
+  type Status,
+} from "./distribution.ts";
+
+function row(symbol: string, sigma: number, statuses?: Status[]): DistRow {
+  const s = (z: number) => Array.from({ length: 30 }, (_, i) => z * sigma * Math.sqrt(i + 1));
+  return {
+    symbol,
+    date: "2026-12-08",
+    spec_hash: "a".repeat(64),
+    close_used: 100,
+    status: statuses ?? Array<Status>(30).fill("ok"),
+    q025: s(-1.96),
+    q10: s(-1.2816),
+    q25: s(-0.6745),
+    q75: s(0.6745),
+    q90: s(1.2816),
+    q975: s(1.96),
+  };
+}
+
+describe("几何（§5.2、§7）", () => {
+  test("版面加起来是 136 × 112", () => {
+    assert.equal(CARD.left + CARD.plotW + CARD.right, CARD.w);
+    assert.equal(CARD.top + CARD.plotH + 6 + 1 + CARD.bandH + 12, 110);
+  });
+
+  test("√h 刻度：1 日在左缘、30 日在右缘、1–5 日约占 28%、10 日约在 48%", () => {
+    assert.equal(xAt(1), CARD.left);
+    assert.equal(xAt(30), CARD.left + CARD.plotW);
+    const frac = (h: number) => (xAt(h) - CARD.left) / CARD.plotW;
+    assert.ok(Math.abs(frac(5) - 0.276) < 0.005);
+    assert.ok(Math.abs(frac(10) - 0.483) < 0.005);
+  });
+
+  test("色带 30 段首尾相接、铺满绘图区；h = 1、2 两段合宽约 12.3px", () => {
+    let prev: number = CARD.left;
+    for (let h = 1; h <= 30; h++) {
+      const [a, b] = bandSegment(h);
+      assert.ok(Math.abs(a - prev) < 1e-9);
+      assert.ok(b > a);
+      prev = b;
+    }
+    assert.ok(Math.abs(prev - (CARD.left + CARD.plotW)) < 1e-9);
+    const w12 = bandSegment(2)[1] - bandSegment(1)[0];
+    assert.ok(Math.abs(w12 - 12.3) < 0.2, String(w12));
+  });
+
+  test("纵轴：M 取所有 ok 期限再留 10%；0 在绘图区正中；标签是简单收益", () => {
+    const rows = [row("AAA", 0.02), row("BBB", 0.04)];
+    const M = yRange(rows)!;
+    assert.ok(Math.abs(M - 1.96 * 0.04 * Math.sqrt(30) * 1.1) < 1e-12);
+    assert.equal(yAt(0, M), CARD.top + CARD.plotH / 2);
+    assert.equal(yAt(M, M), CARD.top);
+    const ticks = yTicks(Math.log(2));
+    assert.deepEqual(
+      ticks.map((t) => t.label),
+      ["+100%", "+41%", "0%", "−29%", "−50%"],
+    );
+  });
+
+  test("没有任何 ok 行时不印量程", () => {
+    assert.equal(yRange([row("AAA", 0.02, Array<Status>(30).fill("bad_bar"))]), null);
+  });
+
+  test("带子多边形：上沿从左到右、下沿从右到左，闭合", () => {
+    const r = row("AAA", 0.02);
+    const M = yRange([r])!;
+    const pts = bandPolygon(r, 30, "q10", "q90", M).split(" ");
+    assert.equal(pts.length, 60);
+    assert.equal(pts[0]!.split(",")[0], pts[59]!.split(",")[0]);
+  });
+});
+
+describe("状态（§5.5）", () => {
+  test("短历史：在第一个非 ok 期限处截断", () => {
+    const st = Array<Status>(30).fill("ok");
+    for (let i = 22; i < 30; i++) st[i] = "insufficient_history";
+    const r = row("AAA", 0.02, st);
+    assert.equal(okPrefix(r), 22);
+    assert.deepEqual(cardState(r, false), { kind: "ok", upTo: 22 });
+  });
+
+  test("每种拒收状态都有可见短句与表格短句", () => {
+    const cases: [Status, string, string][] = [
+      ["insufficient_history", "历史不足（满 30 日需 1,312 根）", "历史不足"],
+      ["bad_bar", "数据有缺口或异常，今日不出分布", "数据异常"],
+      ["missing_session", "数据有缺口或异常，今日不出分布", "数据异常"],
+      ["missing_ohlc", "数据有缺口或异常，今日不出分布", "数据异常"],
+      ["source_mismatch", "收盘价对不上，今日不出分布", "对账失败"],
+      ["fetch_failed", "今日计算失败", "计算失败"],
+      ["fit_failed", "今日计算失败", "计算失败"],
+    ];
+    for (const [s, text, cell] of cases) {
+      assert.deepEqual(cardState(row("AAA", 0.02, Array<Status>(30).fill(s)), false), {
+        kind: "gray",
+        text,
+        cell,
+      });
+    }
+    assert.deepEqual(cardState(undefined, false), { kind: "gray", text: "分布未更新", cell: "未更新" });
+    assert.deepEqual(cardState(row("AAA", 0.02), true), { kind: "gray", text: "数据缺失", cell: "数据缺失" });
+  });
+
+  test("ok 却有空值的期限不画（不画错数）", () => {
+    const r = row("AAA", 0.02);
+    r.q90[0] = null;
+    assert.equal(quantilesAt(r, 1), null);
+    assert.equal(cardState(r, false).kind, "gray");
+  });
+});
+
+describe("数字（§4.2）", () => {
+  test("真减号、常驻正号", () => {
+    assert.equal(pctFromLog(Math.log(1.15)), "+15%");
+    assert.equal(pctFromLog(Math.log(0.88)), "−12%");
+    assert.equal(pctFromLog(0), "0%");
+  });
+
+  test("宽度是简单收益 exp(q90) − exp(q10)，前面带「宽」字", () => {
+    const q = quantilesAt(row("AAA", 0.02), 10)!;
+    assert.ok(Math.abs(width80(q) - (Math.exp(q.q90) - Math.exp(q.q10))) < 1e-15);
+    assert.match(widthText(q), /^宽 \d+\.\d%$/);
+  });
+
+  test("尺子：池内 10 日最大 |q025|/|q975|，向上取整到 0.05；没有 ok 行时为 null", () => {
+    const q = quantilesAt(row("AAA", 0.05), 10)!; // q975 ≈ 0.31
+    assert.ok(Math.abs(rulerHalfWidth([q, null])! - 0.35) < 1e-12);
+    assert.equal(rulerHalfWidth([null, null]), null);
+    assert.equal(rulerPos(0, 0.35), 0.5);
+    assert.equal(rulerPos(-1, 0.35), 0);
+  });
+});
+
+describe("配色（§7）", () => {
+  test("三层填充是 zinc-400 以 0.05 / 0.10 / 0.16 合成到 ink-950 上", () => {
+    // 每个通道差不超过 1（x.5 的舍入方向不同，文档写的是「≈」）。
+    const near = (a: string, b: string) => {
+      for (let i = 1; i < 7; i += 2) {
+        assert.ok(Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16)) <= 1, `${a} vs ${b}`);
+      }
+    };
+    near(composite(COLORS.zinc400, 0.05, COLORS.ink950), COLORS.fill95);
+    near(composite(COLORS.zinc400, 0.1, COLORS.ink950), COLORS.fill80);
+    near(composite(COLORS.zinc400, 0.16, COLORS.ink950), COLORS.fill50);
+  });
+
+  test("色带：下限 ≤ 0 最暗，≥ 2.5% 最亮", () => {
+    assert.equal(bandParam(-0.001), 0);
+    assert.equal(bandParam(0.05), 1);
+    assert.equal(bandColor(0), COLORS.ink700);
+    assert.equal(bandColor(1), COLORS.zinc300);
+  });
+
+  test("点纹覆盖率按实际点数算（窄段在 7–15% 之间，不是固定 1/9）", () => {
+    const [a, b] = bandSegment(1);
+    const c = dotCoverage(a, b);
+    assert.ok(c > 0.05 && c < 0.2, String(c));
+  });
+
+  test("构建期亮度核验：G10 实际下限能通过；把 h = 3 抬到最亮就失败", () => {
+    // T-026 gate.json descriptive_D.G10 的 95% 下限（h = 1..10；之后全 ≤ 0）
+    const g10 = [0.0144, 0.0091, 0.0056, 0.0045, 0.0032, 0.0021, 0.0013, 0.0006, -0.0001, -0.0003];
+    const lowers = [...g10, ...Array(20).fill(-0.001)];
+    assert.equal(checkBandBrightness(lowers), null);
+    const bad = lowers.slice();
+    bad[2] = 0.03;
+    assert.match(checkBandBrightness(bad) ?? "", /h=1/);
+  });
+});
+
+describe("快照钥匙（§3.2）", () => {
+  const h = "a".repeat(64);
+  test("三个 spec_hash 相等且 anchor = close 才印覆盖率", () => {
+    assert.equal(coverageUsable({ anchor: "close", spec_hash: h }, h, [h, h]), true);
+    assert.equal(coverageUsable({ anchor: "open", spec_hash: h }, h, [h]), false);
+    assert.equal(coverageUsable({ anchor: "close", spec_hash: "b".repeat(64) }, h, [h]), false);
+    assert.equal(coverageUsable({ anchor: "close", spec_hash: h }, h, [h, "c".repeat(64)]), false);
+    assert.equal(coverageUsable(undefined, h, [h]), false);
+  });
+});
