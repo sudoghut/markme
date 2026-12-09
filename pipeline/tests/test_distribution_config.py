@@ -33,6 +33,14 @@ def test_spec_hash_copied_from_fixture() -> None:
     )
 
 
+def test_spec_hash_matches_frontend_drift_constant() -> None:
+    """M20（§4.2、§9）：前端选漂移句用的常量 ``DRIFT_REMOVED_SPEC`` = 现在跑的模型的 spec_hash。"""
+    src = (ROOT / "web" / "lib" / "distribution.ts").read_text(encoding="utf-8")
+    m = re.search(r'export const DRIFT_REMOVED_SPEC = "([0-9a-f]{64})";', src)
+    assert m, "web/lib/distribution.ts 里找不到 DRIFT_REMOVED_SPEC"
+    assert m.group(1) == load_distribution_config().spec_hash
+
+
 def test_lookback_below_min_bars_rejected(tmp_path: Path) -> None:
     raw = yaml.safe_load((ROOT / "config" / "distribution.yaml").read_text(encoding="utf-8"))
     raw["lookback_bars"] = MIN_BARS - 1
