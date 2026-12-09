@@ -90,7 +90,7 @@ export function DistributionMethodology() {
         <li>
           与研究版本（low-buy）逐项等价：同一份合成夹具上，分位数相对误差 ≤ 1e-9；模型指纹 <code className="num">{distCfg.spec_hash.slice(0, 12)}</code>…
         </li>
-        <li>美元区间按「复权收益 × 当日原始收盘」换算；期限内若有除息，会差一个股息率（单次约 0–40bp）。</li>
+        <li>美元数按「复权收益 × 当日原始收盘」换算，是<strong>总回报的美元等价</strong>，不是未来的原始股价区间：复权收益含持有期间的分红，期限内若有除息，未来原始价会比它低一个股息率（单次约 0–40bp）。</li>
       </ul>
 
       <h3 className="mt-4 text-sm font-medium text-zinc-300">研究依据</h3>

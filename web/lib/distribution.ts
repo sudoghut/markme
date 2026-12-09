@@ -213,6 +213,18 @@ export function yTicks(M: number): { x: number; label: string }[] {
   return [M, M / 2, 0, -M / 2, -M].map((x) => ({ x, label: x === 0 ? "0%" : pctFromLog(x) }));
 }
 
+/**
+ * 实际画的期限（§7 的降级：未压缩 HTML 增量实测超过 250 KB，所以每张图从 30 点降到 18 点 ——
+ * 1–5 日逐日，之后 7、9、…、29 隔日，再加 30）。截断的扇面在最后一个可用期限处收尾。
+ */
+export const DRAWN_HORIZONS = [1, 2, 3, 4, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 30];
+
+export function drawnHorizons(upTo: number): number[] {
+  const hs = DRAWN_HORIZONS.filter((h) => h <= upTo);
+  if (upTo > 0 && hs[hs.length - 1] !== upTo) hs.push(upTo);
+  return hs;
+}
+
 /** 第 upTo 期以内，一层带子（lo/hi 两条分位数）的闭合多边形 `points`。 */
 export function bandPolygon(
   row: DistRow,
@@ -223,7 +235,7 @@ export function bandPolygon(
 ): string {
   const top: string[] = [];
   const bottom: string[] = [];
-  for (let h = 1; h <= upTo; h++) {
+  for (const h of drawnHorizons(upTo)) {
     const q = quantilesAt(row, h);
     if (!q) break;
     top.push(`${half(xAt(h))},${half(yAt(q[hi], M))}`);
@@ -235,7 +247,7 @@ export function bandPolygon(
 /** 一条外缘折线 `points`。 */
 export function edgeLine(row: DistRow, upTo: number, key: keyof Quantiles, M: number): string {
   const pts: string[] = [];
-  for (let h = 1; h <= upTo; h++) {
+  for (const h of drawnHorizons(upTo)) {
     const q = quantilesAt(row, h);
     if (!q) break;
     pts.push(`${half(xAt(h))},${half(yAt(q[key], M))}`);
@@ -355,7 +367,7 @@ export function innerEdgeSegments(
     cur = [];
   };
   let prevOk = false;
-  for (let h = 1; h <= upTo; h++) {
+  for (const h of drawnHorizons(upTo)) {
     const q = quantilesAt(row, h);
     if (!q) break;
     const ok = Math.abs(yAt(q[inner], M) - yAt(q[outer], M)) >= 1.5;
@@ -424,4 +436,86 @@ export function bandLowers(points: { h: number; lo: number }[]): number[] {
     if (typeof v !== "number") throw new Error(`distribution_evidence.yaml 缺 h=${i + 1} 的技能下限`);
     return v;
   });
+}
+
+/**
+ * 降级后的色带分段（§7）：h = 1、2 各自独立（点纹与亮度核验逐段做），h ≥ 3 并成 8 段；
+ * 合并段按成员下限的**最小值**着色，免得把 9 日附近点亮。返回 [左, 右, 下限]。
+ */
+export const BAND_GROUPS: number[][] = [[1], [2], [3, 4], [5, 6], [7, 8], [9, 10, 11], [12, 13, 14, 15], [16, 17, 18, 19, 20], [21, 22, 23, 24, 25], [26, 27, 28, 29, 30]];
+
+export function bandGroups(lowers: number[]): [number, number, number][] {
+  return BAND_GROUPS.map((g) => {
+    const a = bandSegment(g[0]!)[0];
+    const b = bandSegment(g[g.length - 1]!)[1];
+    return [a, b, Math.min(...g.map((h) => lowers[h - 1]!))];
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 小图的 SVG 字符串（§7 体积）
+// ---------------------------------------------------------------------------
+
+/** 文本转义：SVG 里只有 `<title>` 一处文本来自数据（标的代码），也一样转义。 */
+export function esc(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * 一张小图的完整 SVG，作为**一个字符串**输出。
+ *
+ * 为什么不是 JSX：Server Component 的输出会在 RSC flight 里再序列化一次，JSX 元素树在那里是冗长的 JSON；
+ * 实测 17 张小图让未压缩 HTML 增量越过 §7 的 250 KB 线。字符串在 flight 里只占它自己的长度。
+ * 全部内容由本函数从数字生成，唯一的数据文本（`summary`）经 `esc` 转义。
+ * 属性一律用**单引号**：双引号在 flight 字符串里要被转义两层，单引号不用（实测省下一大截）。
+ */
+export function fanSvg(row: DistRow, upTo: number, M: number, lowers: number[], summary: string): string {
+  const parts: string[] = [];
+  const zeroY = half(yAt(0, M)) + 0.5;
+  parts.push(
+    `<svg xmlns='http://www.w3.org/2000/svg' width='${CARD.w}' height='${CARD.h}' role='img' style='display:block'>`,
+    `<title>${esc(summary)}</title>`,
+    // 由下到上：三层填充 → 0% 线 → 三层外缘描边 → 色带（§5.3）
+    `<polygon points='${bandPolygon(row, upTo, "q025", "q975", M)}' fill='${COLORS.fill95}'/>`,
+    `<polygon points='${bandPolygon(row, upTo, "q10", "q90", M)}' fill='${COLORS.fill80}'/>`,
+    `<polygon points='${bandPolygon(row, upTo, "q25", "q75", M)}' fill='${COLORS.fill50}'/>`,
+    `<line x1='${CARD.left}' x2='${CARD.left + CARD.plotW}' y1='${zeroY}' y2='${zeroY}' stroke='${COLORS.zinc400}' stroke-width='1'/>`,
+  );
+  const line = (pts: string, color: string) =>
+    // class `de`（globals.css）：fill none、1px、3-2 虚线 —— 未验证：外缘一律虚线（§5.3）
+    `<polyline class='de' points='${pts}' stroke='${color}'/>`;
+  parts.push(line(edgeLine(row, upTo, "q975", M), COLORS.zinc400), line(edgeLine(row, upTo, "q025", M), COLORS.zinc400));
+  // 内层外缘与外侧那条间距 < 1.5px 时逐段断开（§5.2）
+  for (const [inner, outer, color] of [
+    ["q90", "q975", COLORS.zinc300],
+    ["q10", "q025", COLORS.zinc300],
+    ["q75", "q90", COLORS.zinc200],
+    ["q25", "q10", COLORS.zinc200],
+  ] as const) {
+    for (const pts of innerEdgeSegments(row, upTo, inner, outer, M)) parts.push(line(pts, color));
+  }
+  for (const t of yTicks(M)) {
+    parts.push(
+      `<text class='dt' x='${CARD.left - 3}' y='${half(yAt(t.x, M) + 3.5)}' text-anchor='end'>${t.label}</text>`,
+    );
+  }
+  parts.push(`<line x1='0' x2='${CARD.w}' y1='${CARD.sepY}' y2='${CARD.sepY}' stroke='${COLORS.ink800}' stroke-width='1'/>`);
+  for (const [a, b, lo] of bandGroups(lowers)) {
+    parts.push(`<rect x='${half(a)}' y='${CARD.bandY}' width='${half(b) - half(a)}' height='${CARD.bandH}' fill='${bandColor(bandParam(lo))}'/>`);
+  }
+  for (const h of [1, 2]) {
+    const [a, b] = bandSegment(h);
+    parts.push(`<rect x='${a}' y='${CARD.bandY}' width='${b - a}' height='${CARD.bandH}' fill='url(#dist-dots)'/>`);
+  }
+  for (const h of [1, 5, 10, 20, 30]) {
+    const anchor = h === 1 ? "start" : h === 30 ? "end" : "middle";
+    parts.push(`<text class='dt' x='${half(xAt(h))}' y='${CARD.tickY}' text-anchor='${anchor}'>${h}</text>`);
+  }
+  parts.push("</svg>");
+  return parts.join("");
 }

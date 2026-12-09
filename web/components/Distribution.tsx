@@ -5,25 +5,15 @@
  */
 import type { SkillPoint } from "@/lib/config";
 import {
-  CARD,
   COLORS,
   DRIFT_NOTE,
   TABLE_HORIZON,
-  bandColor,
-  bandParam,
-  bandPolygon,
-  bandSegment,
   cardState,
-  edgeLine,
-  half,
-  innerEdgeSegments,
+  fanSvg,
   pctFromLog,
   quantilesAt,
   rulerPos,
   widthText,
-  xAt,
-  yAt,
-  yTicks,
   type DistRow,
   type Quantiles,
 } from "@/lib/distribution";
@@ -84,94 +74,11 @@ function summary(row: DistRow, upTo: number): string {
   const md = row.date.slice(5);
   if (!q) return `${row.symbol}：按 ${md} 收盘，可用期限只到 ${upTo} 日`;
   const c = row.close_used;
-  const usd = c === null ? "" : `（${(c * Math.exp(q.q10)).toFixed(1)}–${(c * Math.exp(q.q90)).toFixed(1)} 美元）`;
+  const usd = c === null ? "" : `（总回报等价 ${(c * Math.exp(q.q10)).toFixed(1)}–${(c * Math.exp(q.q90)).toFixed(1)} 美元）`;
   return (
     `${row.symbol}：按 ${md} 收盘 ${c === null ? "" : `${c.toFixed(2)} 美元`}，` +
     `${TABLE_HORIZON} 个交易日后的 80% 区间 ${pctFromLog(q.q10, 1)} 至 ${pctFromLog(q.q90, 1)}${usd}，` +
     `95% 区间 ${pctFromLog(q.q025)} 至 ${pctFromLog(q.q975)}`
-  );
-}
-
-function FanSvg({ row, upTo, M, lowers }: { row: DistRow; upTo: number; M: number; lowers: number[] }) {
-  const zeroY = half(yAt(0, M)) + 0.5;
-  const dash = "3 2"; // 未验证：外缘一律虚线（§5.3）
-  const edges: { lo: keyof Quantiles; hi: keyof Quantiles; color: string }[] = [
-    { lo: "q025", hi: "q975", color: COLORS.zinc400 },
-    { lo: "q10", hi: "q90", color: COLORS.zinc300 },
-    { lo: "q25", hi: "q75", color: COLORS.zinc200 },
-  ];
-  return (
-    <svg width={CARD.w} height={CARD.h} role="img" style={{ display: "block" }}>
-      <title>{summary(row, upTo)}</title>
-      {/* 由下到上：三层填充 → 0% 线 → 三层外缘描边 → 色带（§5.3） */}
-      <polygon points={bandPolygon(row, upTo, "q025", "q975", M)} fill={COLORS.fill95} />
-      <polygon points={bandPolygon(row, upTo, "q10", "q90", M)} fill={COLORS.fill80} />
-      <polygon points={bandPolygon(row, upTo, "q25", "q75", M)} fill={COLORS.fill50} />
-      <line x1={CARD.left} x2={CARD.left + CARD.plotW} y1={zeroY} y2={zeroY} stroke={COLORS.zinc400} strokeWidth="1" />
-      {edges.map((e, i) =>
-        i === 0 ? (
-          <g key={e.lo}>
-            <polyline points={edgeLine(row, upTo, e.hi, M)} fill="none" stroke={e.color} strokeWidth="1" strokeDasharray={dash} />
-            <polyline points={edgeLine(row, upTo, e.lo, M)} fill="none" stroke={e.color} strokeWidth="1" strokeDasharray={dash} />
-          </g>
-        ) : (
-          // 内层外缘与外侧那条间距 < 1.5px 时只画外侧（§5.2），所以内层按段画。
-          <g key={e.lo}>
-            {innerEdgeSegments(row, upTo, e.hi, edges[i - 1]!.hi, M).map((pts, k) => (
-              <polyline key={`h${k}`} points={pts} fill="none" stroke={e.color} strokeWidth="1" strokeDasharray={dash} />
-            ))}
-            {innerEdgeSegments(row, upTo, e.lo, edges[i - 1]!.lo, M).map((pts, k) => (
-              <polyline key={`l${k}`} points={pts} fill="none" stroke={e.color} strokeWidth="1" strokeDasharray={dash} />
-            ))}
-          </g>
-        ),
-      )}
-      {/* 纵轴刻度（简单收益标签，右对齐，离绘图区 3px） */}
-      {yTicks(M).map((t) => (
-        <text
-          key={t.label}
-          x={CARD.left - 3}
-          y={yAt(t.x, M) + 3.5}
-          textAnchor="end"
-          fontSize="10"
-          fill={COLORS.zinc400}
-          style={{ fontVariantNumeric: "tabular-nums" }}
-        >
-          {t.label}
-        </text>
-      ))}
-      <line x1="0" x2={CARD.w} y1={CARD.sepY} y2={CARD.sepY} stroke={COLORS.ink800} strokeWidth="1" />
-      <Band lowers={lowers} />
-      {[1, 5, 10, 20, 30].map((h) => (
-        <text
-          key={h}
-          x={xAt(h)}
-          y={CARD.tickY}
-          textAnchor={h === 1 ? "start" : h === 30 ? "end" : "middle"}
-          fontSize="10"
-          fill={COLORS.zinc400}
-        >
-          {h}
-        </text>
-      ))}
-    </svg>
-  );
-}
-
-/** 优势色带（§5.3）：按置信区间下限着色，h = 1、2 叠稀疏点纹（只作示意）。 */
-function Band({ lowers }: { lowers: number[] }) {
-  return (
-    <g aria-hidden="true">
-      {lowers.map((lo, i) => {
-        const h = i + 1;
-        const [a, b] = bandSegment(h);
-        return <rect key={h} x={a} y={CARD.bandY} width={b - a} height={CARD.bandH} fill={bandColor(bandParam(lo))} />;
-      })}
-      {[1, 2].map((h) => {
-        const [a, b] = bandSegment(h);
-        return <rect key={`d${h}`} x={a} y={CARD.bandY} width={b - a} height={CARD.bandH} fill={`url(#${DOT_PATTERN})`} />;
-      })}
-    </g>
   );
 }
 
@@ -211,7 +118,8 @@ function Card({
       </figcaption>
       <div className="mt-1" style={{ outline: `1px solid ${COLORS.ink700}` }}>
         {st.kind === "ok" && row && M !== null ? (
-          <FanSvg row={row} upTo={st.upTo} M={M} lowers={lowers} />
+          // 一个字符串而不是 JSX 元素树：见 `fanSvg` 的说明（§7 体积）。内容全部由服务端从数字生成并转义。
+          <div dangerouslySetInnerHTML={{ __html: fanSvg(row, st.upTo, M, lowers, summary(row, st.upTo)) }} />
         ) : (
           // 非理想态：HTML 盒子（SVG 文本不换行、会被裁，§7）
           <div className="flex h-[112px] w-[136px] items-center p-2 text-xs leading-4 text-zinc-400">
@@ -321,7 +229,7 @@ function DetailsTables({ items, skill }: { items: ArrayItem[]; skill: SkillPoint
                   {h} 日
                 </th>
               ))}
-              <th scope="col" className="px-2 py-1 text-right">{TABLE_HORIZON} 日（美元）</th>
+              <th scope="col" className="px-2 py-1 text-right">{TABLE_HORIZON} 日总回报等价（美元）</th>
             </tr>
           </thead>
           <tbody>

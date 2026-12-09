@@ -8,6 +8,7 @@ import {
   CARD,
   COLORS,
   bandColor,
+  bandGroups,
   bandParam,
   bandPolygon,
   bandSegment,
@@ -16,6 +17,9 @@ import {
   composite,
   coverageUsable,
   dotCoverage,
+  esc,
+  fanSvg,
+  drawnHorizons,
   innerEdgeSegments,
   okPrefix,
   pctFromLog,
@@ -97,8 +101,8 @@ describe("几何（§5.2、§7）", () => {
     const r = row("AAA", 0.02);
     const M = yRange([r])!;
     const pts = bandPolygon(r, 30, "q10", "q90", M).split(" ");
-    assert.equal(pts.length, 60);
-    assert.equal(pts[0]!.split(",")[0], pts[59]!.split(",")[0]);
+    assert.equal(pts.length, 36); // 降级后 18 个期限（§7）
+    assert.equal(pts[0]!.split(",")[0], pts[35]!.split(",")[0]);
   });
 });
 
@@ -220,5 +224,38 @@ describe("内侧外缘按段拆开（§5.2）", () => {
     const segs = innerEdgeSegments(r, 30, "q90", "q975", tight);
     assert.ok(segs.length >= 1);
     assert.ok(!segs[0]!.startsWith(`${CARD.left},`), "1 日那一点应被断开");
+  });
+});
+
+describe("降级（§7）", () => {
+  test("18 个画图期限，截断时在最后一个可用期限收尾", () => {
+    assert.equal(drawnHorizons(30).length, 18);
+    assert.deepEqual(drawnHorizons(22).slice(-2), [21, 22]);
+  });
+  test("色带 10 段，h=1、2 独立，合并段取最小下限", () => {
+    const lowers = Array.from({ length: 30 }, (_, i) => 0.02 - i * 0.001);
+    const g = bandGroups(lowers);
+    assert.equal(g.length, 10);
+    assert.equal(g[0]![2], lowers[0]);
+    assert.equal(g[5]![2], lowers[10]); // 9–11 取 h=11 的（最小）
+    assert.equal(g[0]![0], CARD.left);
+    assert.ok(Math.abs(g[9]![1] - (CARD.left + CARD.plotW)) < 1e-9);
+  });
+});
+
+describe("小图 SVG 字符串（§7 体积）", () => {
+  test("结构完整、摘要被转义、外缘是虚线、色带 10 段", () => {
+    const r = row("A<B", 0.02);
+    const M = yRange([r])!;
+    const svg = fanSvg(r, 30, M, Array(30).fill(0.01), "A<B & \"x\"");
+    assert.ok(svg.startsWith("<svg") && svg.endsWith("</svg>"));
+    assert.ok(svg.includes("<title>A&lt;B &amp; &quot;x&quot;</title>"));
+    assert.ok(!svg.includes("<title>A<B"));
+    assert.ok(svg.includes("class='de'"), "外缘用虚线类（globals.css 的 .de）");
+    assert.ok(!svg.includes('="'), "属性一律单引号");
+    assert.equal((svg.match(/<rect /g) ?? []).length, 10 + 2); // 10 段色带 + h=1、2 的点纹
+  });
+  test("esc 转义五个字符", () => {
+    assert.equal(esc(`<a href="x" t='y'>&</a>`), "&lt;a href=&quot;x&quot; t=&#39;y&#39;&gt;&amp;&lt;/a&gt;");
   });
 });
