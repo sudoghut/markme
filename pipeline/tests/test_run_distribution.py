@@ -105,21 +105,27 @@ def test_full_run_writes_all_rows(monkeypatch: Any) -> None:
 
 def test_failed_symbol_writes_null_rows_and_exits_nonzero(monkeypatch: Any) -> None:
     s = _sessions(1400)
-    raw = _raw(s, "AAA", 1)
+    # CCC 产出终态，所以这一跑写行；AAA / BBB 的 30 行写成全 NULL。
+    raw = pd.concat([_raw(s, "AAA", 1), _raw(s, "CCC", 3)], ignore_index=True)
     d = s[-1]
-    written = _patch(monkeypatch, flags=[(d, False)], closes={"AAA": 1.0}, done=set(), sessions=s)
+    ccc = round(float(raw[(raw.symbol == "CCC") & (raw.date == d)]["close"].iloc[0]), 4)
+    written = _patch(
+        monkeypatch, flags=[(d, False)], closes={"AAA": 1.0, "CCC": ccc}, done=set(), sessions=s
+    )
     rep = _run(
         None,
         _cfg(1400),
-        ["AAA", "BBB"],
+        ["AAA", "BBB", "CCC"],
         today=d,
         calendar=None,
         fetch=lambda syms, a, b: raw,
         budget=_Budget(),
     )
-    assert rep.statuses == {"AAA": "source_mismatch", "BBB": "fetch_failed"}
+    assert rep.statuses == {"AAA": "source_mismatch", "BBB": "fetch_failed", "CCC": "ok"}
     assert rep.exit_code == 1
-    assert all(r["q50"] is None and r["sigma"] is None for r in written[0])
+    failed = [r for r in written[0] if r["symbol"] in ("AAA", "BBB")]
+    assert len(failed) == 60
+    assert all(r["q50"] is None and r["sigma"] is None for r in failed)
 
 
 def test_idempotent_only_on_terminal_statuses(monkeypatch: Any) -> None:
