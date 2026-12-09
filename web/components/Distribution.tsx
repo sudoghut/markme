@@ -363,7 +363,7 @@ function DetailsTables({ items, skill }: { items: ArrayItem[]; skill: SkillPoint
       <div role="region" aria-label="各期限相对历史分布的优势" tabIndex={0} className="mt-3 overflow-auto">
         <table className="num border-collapse">
           <caption className="py-1 text-left text-zinc-400">
-            底部色带的文字版：各期限相对历史分布的优势，95% 置信区间下限（开发期，开盘锚定版本）
+            底部色带的文字版：各期限相对历史分布的优势；下限 = 95% 置信区间下限（开发期，开盘锚定版本；1–2 日只作示意）
           </caption>
           <thead>
             <tr>
@@ -377,7 +377,10 @@ function DetailsTables({ items, skill }: { items: ArrayItem[]; skill: SkillPoint
               <tr key={p.h} className="border-t border-ink-800">
                 <th scope="row" className="px-2 py-1 text-right font-normal">{p.h} 日</th>
                 <td className="px-2 py-1 text-right">{`${p.lo > 0 ? "+" : p.lo < 0 ? "−" : ""}${Math.abs(p.lo * 100).toFixed(2)}%`}</td>
-                <td className="px-2 py-1 text-left">{p.lo > 0 ? "下限为正" : "未区分出来（区间跨 0）"}</td>
+                <td className="px-2 py-1 text-left">
+                  {p.lo > 0 ? "下限为正" : "未区分出来（区间跨 0）"}
+                  {p.h <= 2 ? "（只作示意）" : ""}
+                </td>
               </tr>
             ))}
           </tbody>
