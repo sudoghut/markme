@@ -97,7 +97,7 @@
 | 硬拷贝 | 放在哪 | 出处怎么记 |
 |---|---|---|
 | 标的清单这一份事实 | `config/universe.yaml` | — |
-| 研究结论快照（技能曲线、闸门判决、将来的覆盖率） | `config/distribution_evidence.yaml` | **每个证据块**各带 low-buy 的提交与结果文件 |
+| 研究结论快照（技能曲线、闸门判决、将来的覆盖率） | `config/distribution_evidence.yaml`（随 M19 进仓库） | **每个证据块**各带 low-buy 的提交与结果文件 |
 | 等价夹具（合成 OHLC + low-buy 参考实现的期望输出） | `pipeline/tests/fixtures/close_anchor/` | `expected.json` 里的 `source_commit` 与 `spec_hash` |
 
 **不手改这三类文件。** 研究结论变了、参考实现变了，就从 low-buy 重新照抄；

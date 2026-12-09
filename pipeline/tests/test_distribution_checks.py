@@ -248,3 +248,36 @@ def test_real_earnings_crash_passes() -> None:
     raw.loc[40:, cols] = raw.loc[40:, cols] * k
     # 当天的 H/L 跟着收盘一起跳，L* 不低于前后两日复权收盘较小者的一半。
     assert _call(raw, s).status == "ok"
+
+
+def _jump(raw: pd.DataFrame, at: int, ratio: float) -> None:
+    """让第 ``at`` 行起整体乘一个常数，使 ``C*[at] / C*[at-1]`` 恰好等于 ``ratio``。"""
+    cols = ["open", "high", "low", "close", "adj_close"]
+    k = ratio * float(raw["adj_close"].iloc[at - 1]) / float(raw["adj_close"].iloc[at])
+    raw.loc[at:, cols] = raw.loc[at:, cols] * k
+
+
+def test_jump_threshold_boundary() -> None:
+    """§2.4 规则 5 两层叠加：下跌由 ``|ln| < ln 2`` 管（−49% 过、−51% 拒），上涨先撞上价格管道
+    ``check_sanity`` 的 50% 简单收益线（+49% 过、+51% 拒）。"""
+    s = _sessions(60)
+    for ratio, want in ((1 / 1.96, "ok"), (1 / 2.04, "bad_bar"), (1.49, "ok"), (1.51, "bad_bar")):
+        raw = _raw(s)
+        _jump(raw, 40, ratio)
+        assert _call(raw, s).status == want, ratio
+
+
+def test_extreme_reference_includes_own_close() -> None:
+    """规则 5 的极值基准把自己的复权收盘也算进去：前后两日 100、当日收 60、低点 45 ——
+    低于前后两日的一半，但不低于自己收盘的一半，不该判离谱（直接测 ``range_issues``）。"""
+    g = pd.DataFrame(
+        {
+            "date": [date(2026, 1, 5), date(2026, 1, 6), date(2026, 1, 7)],
+            "open": [100.0, 60.0, 100.0],
+            "high": [101.0, 60.0, 101.0],
+            "low": [99.0, 45.0, 99.0],
+            "close": [100.0, 60.0, 100.0],
+            "adj_close": [100.0, 60.0, 100.0],
+        }
+    )
+    assert not any("低点离谱" in x for x in C.range_issues(g))

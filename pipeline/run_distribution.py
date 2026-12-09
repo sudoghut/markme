@@ -5,12 +5,15 @@
 
 一跑的步骤：
 
-1. 定计算日 D（§2.4 规则 1）：``prices_daily`` 里没有任何临时行的最新日期。没有 → 正常退出。
-2. 幂等（§2.2）：D 日已经有「标的数 × 30」行、``spec_hash`` 相同、**全部是终态**
-   （``ok`` / ``insufficient_history``）→ 正常退出，不抓取。有可重试状态就整日重算。
-3. 交易所日历上截至 D 的最近 ``lookback_bars`` 个交易日；**一次批量请求**从 yfinance 抓全部标的。
-4. 逐个标的：``checks.prepare_window``（对账、缺口、脏数据）→ 模型 → 30 行。
-5. D 日的全部行**一个事务**写入（upsert，整日覆盖）。
+1. 定计算日 D（§2.4 规则 1）：``prices_daily`` 里**启用标的**没有任何临时行的最新日期；
+   D 当晚 ``vendor_deadline_et`` 之前不算 D。都不满足 → 正常退出。
+2. 幂等（§2.2）：每个启用标的在 D 上都有齐 30 行、``spec_hash`` 相同、全部是终态；已过 D+1 日
+   ``RECHECK_AT`` 时还要求这些行算于复核时刻之后 → 正常退出，不抓取。
+3. 只对**非终态**（或待复核）的标的：交易所日历上截至 D 的最近 ``lookback_bars`` 个交易日，
+   **一次批量请求**从 yfinance 抓。
+4. 逐个标的：``checks.prepare_window``（对账、缺口、脏数据）→ 模型 → 30 行。复核中的标的若得到
+   可重试结果，不覆盖晚间的终态行。
+5. 本跑有任何终态结果才写：这些标的的行**一个事务** upsert；然后按需重验证首页。
 
 退出码：有标的落在需要人看一眼的状态（``fetch_failed`` / ``missing_ohlc`` / ``missing_session`` /
 ``bad_bar`` / ``source_mismatch`` / ``fit_failed``）→ 1；``ok`` 与 ``insufficient_history`` → 0。
@@ -44,7 +47,7 @@ from pipeline.store import (
 from pipeline.throttle import RequestBudget
 
 if TYPE_CHECKING:  # pragma: no cover - 仅类型
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     import pandas as pd
     import psycopg
@@ -147,16 +150,12 @@ def rows_for_symbol(
         elif fc.status != "ok":
             row["status"] = fc.status
         else:
-            qs = fc.stored_quantiles("y")
-            values = [*qs, fc.sigma, *fc.touch.values()]
-            if not all(np.isfinite(v) for v in values):
-                row["status"] = "fit_failed"
-            else:
-                row.update(dict(zip(_Q_COLS, qs, strict=True)))
-                row["sigma"] = fc.sigma
-                for name, p in fc.touch.items():
-                    row[f"p_touch_{name}"] = p
-                row["status"] = "ok"
+            # 非有限值已经在上面让整个标的变成 fit_failed，走到这里的都是有限值。
+            row.update(dict(zip(_Q_COLS, fc.stored_quantiles("y"), strict=True)))
+            row["sigma"] = fc.sigma
+            for name, p in (fc.touch or {}).items():
+                row[f"p_touch_{name}"] = p
+            row["status"] = "ok"
         rows.append(row)
     final = (
         status
@@ -275,30 +274,42 @@ def _revalidate_site() -> str | None:
     return None if rr.status == "ok" else ("；".join(rr.messages) or str(rr.status))
 
 
-def dry_run(symbols: list[str], cfg: DistributionConfig, *, d: date) -> dict[str, str]:
-    """§9 上线步骤 2 的前置条件：对 ``symbols`` 的真实 1,400 根窗口跑一遍 §2.4 的全部窗口检查。
+def dry_run(
+    symbols: list[str], cfg: DistributionConfig, *, d: date, db: Mapping[str, float | None] | None
+) -> dict[str, str]:
+    """§9 上线步骤 2 的前置条件：对 ``symbols`` 的真实 1,400 根窗口跑一遍 §2.4 的窗口检查。
 
-    **只读、不连库、不写任何东西**。没有库，所以规则 3 的收盘对账
-    用抓到的收盘价自己对自己（恒通过）；
-    其余检查（日历相等、平盘、区间、复权序列、空值）都照常。返回 ``{symbol: status（含说明）}``。
+    **只读、不写任何东西**。给了 ``db``（``prices_daily`` 在 D 的原始收盘，只读查询得来）时，
+    规则 3 照常对账；没给时只能拿抓到的收盘价自己对自己（这一条恒通过，输出里写明）。
+    返回 ``{symbol: status（含说明）}``。
     """
     sessions = sessions_until(load_calendar(), d, cfg.lookback_bars)
     raw = yfinance_frame(symbols, sessions[0], d)
     out: dict[str, str] = {}
     for sym in symbols:
-        g = raw[(raw["symbol"] == sym) & (raw["date"] == d)]
-        own = round(float(g["close"].iloc[0]), 4) if not g.empty else None
+        if db is not None:
+            ref = db.get(sym)
+        else:
+            g = raw[(raw["symbol"] == sym) & (raw["date"] == d)]
+            ref = round(float(g["close"].iloc[0]), 4) if not g.empty else None
         w = prepare_window(
             raw,
             sym,
             d=d,
             sessions=sessions,
-            db_close=own,
+            db_close=ref,
             close_rtol=cfg.close_rtol,
             short_history=sym in cfg.short_history,
         )
         out[sym] = w.status + (f"（{w.detail}）" if w.detail else "")
     return out
+
+
+def _last_session_on_or_before(day: date) -> date:
+    days = [s.date for s in build_sessions(load_calendar(), day - timedelta(days=14), day)]
+    if not days:
+        raise RuntimeError(f"{day} 之前 14 天里没有交易日")
+    return days[-1]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -307,13 +318,30 @@ def main(argv: list[str] | None = None) -> int:
         # 用法：python -m pipeline.run_distribution --dry-run [YYYY-MM-DD]
         cfg = load_distribution_config()
         symbols = [s.symbol for s in load_config().universe.symbols if s.enabled]
-        d = date.fromisoformat(args[1]) if len(args) > 1 else None
-        if d is None:
-            cal_days = sessions_until(
-                load_calendar(), datetime.now(tz=ET).date() - timedelta(days=1), 1
+        dsn = os.environ.get("MARKME_DB_URL")
+        db: Mapping[str, float | None] | None = None
+        if len(args) > 1:
+            d = date.fromisoformat(args[1])
+        elif dsn:
+            # 有库时按规则 1 定 D（只读查询）。
+            with connect(dsn) as conn:
+                flags = price_date_flags(conn, datetime.now(tz=ET).date() - timedelta(days=30))
+                anchored = anchor_date([x for x, _ in flags], [x for x, p in flags if p])
+            if anchored is None:
+                sys.stderr.write("近 30 天没有全员定稿的价格日期\n")
+                return 1
+            d = anchored
+        else:
+            d = _last_session_on_or_before(datetime.now(tz=ET).date() - timedelta(days=1))
+        if dsn:
+            with connect(dsn) as conn:
+                db = closes_on(conn, d)
+        else:
+            sys.stdout.write(
+                "（没有 MARKME_DB_URL：规则 3 的收盘对账用抓到的收盘自己对自己，恒通过）\n"
             )
-            d = cal_days[-1]
-        result = dry_run(symbols, cfg, d=d)
+        sys.stdout.write(f"D = {d}\n")
+        result = dry_run(symbols, cfg, d=d, db=db)
         for sym, st in result.items():
             sys.stdout.write(f"{sym}: {st}\n")
         return (

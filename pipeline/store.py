@@ -684,8 +684,9 @@ def terminal_symbols_for(
 def upsert_distribution(conn: psycopg.Connection[Any], rows: Sequence[dict[str, Any]]) -> int:
     """``distribution_daily``：冲突目标 ``(symbol, date, horizon)``，调用方放进**一个**事务。
 
-    每一跑都写 D 日的**全部**「标的 × 30 期限」行（非 ok 的标的也写，分位数为 NULL），
-    所以 upsert 就能整日覆盖、不会留下旧行，写入角色不需要 DELETE 权限（同 prices_daily）。
+    每个 ``(symbol, date)`` 总是**整 30 行**一起写（非 ok 的标的也写，分位数为 NULL），所以 upsert
+    就能覆盖、不会留下半套旧行，写入角色不需要 DELETE 权限（同 prices_daily）。写哪些标的由
+    ``run_distribution`` 决定（§8「写入」：首算写全部启用标的，重算只写非终态的）。
     """
     return _upsert(
         conn, "distribution_daily", DISTRIBUTION_WRITE_COLUMNS, ("symbol", "date", "horizon"), rows

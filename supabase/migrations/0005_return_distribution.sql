@@ -80,8 +80,8 @@ create trigger t_distribution_touch before update on distribution_daily
 -- ---------------------------------------------------------------------------
 -- 2. 前端读的视图：最新的 D，每个标的一行，数组按期限 1..30 排好、取 4 位小数
 -- ---------------------------------------------------------------------------
--- 画图只要 6 个分位数（q025 q10 q25 q75 q90 q975）；表格列另外要 10 日的全部 9 个与触及概率，
--- 由前端按 config/distribution.yaml 的 table_horizon 从数组里取，所以这里不写死 10。
+-- 只有 6 个分位数（q025 q10 q25 q75 q90 q975）：小图画这 6 个，表格列只用 10 日的 q10/q90/q025/q975，
+-- 前端按 table_horizon 从数组里取。**不提供 q50、q05、q95 与触及概率**（不出方向，§0.1、§5.4）。
 -- security_invoker：视图按**调用者**的权限读底表（0001 §9.3.1 的同一条理由）。
 create view v_distribution_latest with (security_invoker = true) as
 with latest as (select max(date) as d from distribution_daily)

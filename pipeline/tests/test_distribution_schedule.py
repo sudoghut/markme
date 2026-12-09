@@ -30,7 +30,13 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "distribution.yml"
 
 #: 一个夏令时、一个冬令时的周二（D）；D+1 是周三。
-DAYS = {"EDT": date(2026, 7, 14), "EST": date(2026, 1, 13)}
+DAYS = {
+    "EDT": date(2026, 7, 14),
+    "EST": date(2026, 1, 13),
+    # 周五的 D：晚间首算落在周五晚 / 周六凌晨（`2-6` 的槽），复核落在周六上午（`*` 的槽）。
+    "EDT-Fri": date(2026, 7, 17),
+    "EST-Fri": date(2026, 1, 16),
+}
 DELAYS = tuple(i / 4 for i in range(17))  # 0..4h
 
 
