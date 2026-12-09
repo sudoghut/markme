@@ -10,7 +10,8 @@
 | `docs/` | 所有计划 / 设计文档（**不放 README**） |
 | `docs/reviews/` | 每个里程碑的 review 闸门记录 `M<N>.md` |
 | `skills/` | 可复用的 agent skill（与具体 agent 无关，不放 `.claude/`） |
-| `config/` | 标的池与指标参数，见 `docs/create-project.md` §6 |
+| `config/` | 标的池与指标参数，见 `docs/create-project.md` §6；另有一份从 low-buy 照抄的研究结论快照 `distribution_evidence.yaml`（见「独立性」） |
+| `pipeline/tests/fixtures/` | 测试夹具；`close_anchor/` 是从 low-buy 照抄的等价夹具，不手改（见「独立性」） |
 
 ## 计划文档
 
@@ -89,4 +90,16 @@
 ## 独立性
 
 本项目与 `../low-buy` **完全独立**：不 import、不共享数据目录、不依赖其运行环境。
-唯一共享的是标的清单这一份事实，且已硬拷贝进 `config/universe.yaml`。
+
+从 low-buy 借来的东西**只有三类硬拷贝**，都是结构化、只读、带出处的文件，
+都只在仓库里被读，不被任何代码回写到 low-buy（M18，`docs/add-return-distribution.md` §0.2）：
+
+| 硬拷贝 | 放在哪 | 出处怎么记 |
+|---|---|---|
+| 标的清单这一份事实 | `config/universe.yaml` | — |
+| 研究结论快照（技能曲线、闸门判决、将来的覆盖率） | `config/distribution_evidence.yaml` | **每个证据块**各带 low-buy 的提交与结果文件 |
+| 等价夹具（合成 OHLC + low-buy 参考实现的期望输出） | `pipeline/tests/fixtures/close_anchor/` | `expected.json` 里的 `source_commit` 与 `spec_hash` |
+
+**不手改这三类文件。** 研究结论变了、参考实现变了，就从 low-buy 重新照抄；
+markme 一侧的代码只能读它们，模型口径由等价测试对着夹具守着。
+第四类借用（代码、数据目录、运行环境）仍然不允许。
