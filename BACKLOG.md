@@ -270,3 +270,4 @@ Review 闸门产出的 nice-to-have：**不阻塞当前里程碑，但也不该�
 - `daily.yml` 的 `setup-uv` 开着 `enable-cache: true`，与 `create-project.md` §8.3「持写库凭证的 job 不用 `actions/cache`」相冲突（既有问题，M17 第 10 轮发现；分布 workflow 不照抄）。
 - D 的收盘价若在 daily 定稿之后才变（或 daily 整窗换 Stooq 把 D 的 `close` 重写成 NULL），`prices_daily.close` 停在旧值直到下一个交易日的整窗重写，期间分布记 `source_mismatch` / 不变式 4 红（响亮；M17 第 13 轮）。
 - 分布时刻表缺一条排期测试：每种 DST 与 cron 迟到情形下，至少一跑落在 D 当晚 22:30 ET 之后、至少一跑落在 D+1 日 09:00 ET 之后（仿 `TestTheVendorDeadlineHasSomethingToLandOn`；M18 实现时补）。
+- 分布窗口检查拦不住恰好 2:1 或 3:2 的漏调拆股（Close 与 AdjClose 同时漏调、`f` 不变，跳变 `< ln 2`；阈值不能再紧，否则 NFLX 2022-04-20 的真实 −35% 会被误拒）。候选：与 `prices_daily.adj_close` 在重叠的约 400 根上核对比值恒定（M17 第 14 轮）。
