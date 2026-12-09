@@ -96,7 +96,7 @@ export function DistributionMethodology() {
       <h3 className="mt-4 text-sm font-medium text-zinc-300">研究依据</h3>
       <p className="mt-2">
         小图底部色带的来源：相对「直接用过去 5 年的历史分布」的改进（qCRPS 技能），开发期 2012–2018，描述性，
-        <strong>开盘锚定版本</strong>，样本是另一组 10 只大型科技股（不是这里的 17 只）{src(b.skill.source)}。
+        <strong>开盘锚定版本</strong>，样本是 G10（这里 17 只中的 10 只；NVDA、META、TSLA、NFLX、AVGO、MU、QQQ 不在其中）{src(b.skill.source)}。
         收盘锚定在 1 日上与它差别最大，所以色带的 1–2 日只作示意。
       </p>
       <SkillChart />
