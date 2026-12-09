@@ -265,7 +265,12 @@ export function PoolTable({
                     {/* 有分布列时不印全名（改为代码的悬停提示）：真实名称里最长的词（Semiconductor）决定这一列的
                         最小宽度，容器最宽 1104px，印出来就会把表格撑出去（docs/reviews/M19.md 第 2 轮，用
                         universe.yaml 的真实名称实测；截断成定宽反而更宽）。 */}
-                    {dist ? null : <span className="hidden text-xs text-zinc-500 sm:inline">{r.name}</span>}
+                    {dist ? (
+                      // 读屏照样读到全名（行表头的可读名称不变），只是不占版面。
+                      <span className="sr-only">{r.name}</span>
+                    ) : (
+                      <span className="hidden text-xs text-zinc-500 sm:inline">{r.name}</span>
+                    )}
                     {r.symbol === benchmark ? (
                       <span className="rounded bg-ink-800 px-1 text-[10px] text-zinc-500">基准</span>
                     ) : null}

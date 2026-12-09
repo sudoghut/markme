@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -61,7 +62,12 @@ def test_spec_constants_match_fixture() -> None:
     assert spec["horizons"] == [M.HORIZONS[0], M.HORIZONS[-1]]
     assert spec["taus"] == [float(t) for t in M.TAUS]
     assert spec["store_levels"] == list(M.STORE_LEVELS)
-    assert [[n, s, x] for n, s, x, _ in M.TOUCH] == spec["touch"]
+    # 阈值是 ln(1.05) 一类的浮点数：不同平台的 libm 末位可以差 1 ulp（CI 换了 Python 构建后实测），
+    # 名字与方向逐项相等，数值按相对 1e-15 比。
+    got = [[n, s, x] for n, s, x, _ in M.TOUCH]
+    assert [[n, s] for n, s, _ in got] == [[n, s] for n, s, _ in spec["touch"]]
+    for (_, _, x), (_, _, y) in zip(got, spec["touch"], strict=True):
+        assert math.isclose(float(x), float(y), rel_tol=1e-15), (x, y)  # type: ignore[arg-type]
     assert spec["har_lags"] == [1, 5, 22]
 
 
