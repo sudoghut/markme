@@ -199,7 +199,7 @@ T-025 也没能检验「开盘跳空有用」这一主张（`T1-killed`，未检
 | 维度 | low-buy | markme | 影响 |
 |---|---|---|---|
 | 锚点 | 今日开盘 | 定稿收盘日 D 的收盘 | 不同的量，见 §0.3 |
-| 价格 | 拆股调整后的 vendor 价，分红调整存疑 | yfinance 的完整复权价 | 含除息日的窗口差一个股息率，单次约 0–40bp，远小于区间宽度 |
+| 价格 | 拆股调整后的 vendor 价，分红调整存疑 | yfinance 的完整复权价 | 含除息日的窗口差一个股息率，单次约 0–40bp，远小于区间宽度。除息日恰好是 D、而 Yahoo 当晚尚未对更早的行做分红调整时，`g[D]` 混进一个股息率大小的假跳空（0.5% 股息约让 `v[D]` 增大 10%），量级小，接受 |
 | 数据源 | `financial-data` CSV | yfinance 直接抓取 | |
 
 ### 2.4 计算日、对账与数据检查
@@ -213,6 +213,12 @@ T-025 也没能检验「开盘跳空有用」这一主张（`T1-killed`，未检
    而一只标的长期停在临时价本身就违反现有不变式「历史价格行不得是临时值」，会被单独报警。
    某只标的在 D 日**根本没有价格行**时，它按规则 3 记 `source_mismatch`，不影响其他标的。前端在页面「数据截至」比 D 新时，按 §5.5 显示「以下为 {D} 收盘的分布」（只陈述事实，不断言原因）。
    结果：**不存在按临时价算的分布**，§12 #6「历史必须是定稿」不需要额外机制来守。
+   **另加一个时间条件：D 当晚的 `vendor_deadline_et`（`config/app.yaml`，22:30 ET）之前不算 D。**
+   「定稿」不等于「供应商已结算」：daily 在收盘后 330 分钟拿到干净日线就记定稿（`final_settle_minutes`），
+   而 Yahoo 约 22:15 ET 才结算完，Open/High 在那之前还在变（`docs/provisional-close.md`）。分布的 x1/x5/x22
+   吃的正是 D 的 H/L；在结算前抓到一根 High 还没追上的 bar，σ 偏窄，结果又是终态、不再重算 —— 页面完全正常的错数。
+   所以本跑的「现在」早于 D 当晚 22:30 ET 时直接退出（不写行、退出码 0），由 22:30 之后的槽计算；
+   分布管道用的是**自己在结算后抓到的**那一根，不依赖 daily 存下的 O/H/L。
 2. **窗口截到 D，最后一根必须正好是 D。** 抓取结果里晚于 D 的行（比如交易时段里正在成形的
    当天 bar）一律丢掉；最后一根日期 ≠ D，写 `status = missing_session`。
 3. **最后一根的收盘价必须对得上。** D 日的原始收盘价与同日的 `prices_daily.close`（4 位小数）比较，
@@ -252,9 +258,9 @@ T-025 也没能检验「开盘跳空有用」这一主张（`T1-killed`，未检
    下限 1e-9、`x1 ≈ −20.7`，区间被悄悄压窄约一半而 30 个期限仍是 `ok`（用参考实现在夹具上实测：
    在夹具 `full` 情形的前 1,360 行上把末根改成平盘，h = 10 的 σ 从 0.050 降到 0.024）。上面的检查全都拦不住它：规则 3 对的是同一根占位 bar 的收盘价。
    更早的平盘行只进训练样本，影响被 1,260 行稀释（夹具第 1,200 行就有一根，设计接受它）。
-   D 日的 O/H/L 同时与 `prices_daily` 同日的原始 `open/high/low` 对账（同规则 3 的容差），
-   对不上记 `source_mismatch`；库里为 NULL 的分量不比（那只会是 Stooq 行，它的 `close` 也是 NULL，
-   规则 3 已经记了 `source_mismatch`）。
+   **不**拿 D 日的 O/H/L 与 `prices_daily` 对账：daily 可能在结算前就用未结算的 bar 定了稿，库里那份 O/H/L
+   反而可能是旧的；对账会让结算后抓到的正确 bar 整夜 `source_mismatch`。占位 bar 由上面的平盘检查拦，
+   结算时差由规则 1 的时间条件拦；收盘价在结算前后不变，规则 3 照旧对账。
    （`x22` 实际只用到 D 与前 21 根的 H/L；多查一根是保守，无害。）
 7. **窗口内 O/H/L/C/AdjClose 任一为空**，写 `status = missing_ohlc`。（AdjClose 为空的行在
    `yfinance_frame` 里已经被丢掉，于是它在这里表现为日历缺口、记 `missing_session`；
@@ -673,7 +679,7 @@ Server Component 的输出会在 RSC flight 里再序列化一次，HTML 增量�
     GitHub cron 迟到时，下一个槽会补上；
     每次先按 §2.4 定 D，已算过就退出（§2.2 幂等），所以多次触发不会多次抓取；
   - workflow 用仓库变量 `DISTRIBUTION_ENABLED` 守着：迁移执行前不跑；并发组 `markme-distribution`，
-    两次 cron 撞在一起时排队、不并发；
+    两次 cron 撞在一起时不并发（GitHub 的并发组只保留一个等待中的 run，较早等待的那个被取消；有幂等，无影响）；
   - 抓取量：每跑最多一次批量请求。daily 每天约 10 次触发，只要有标的处于可重试状态，每次都会
     重抓这些标的。这是有意的简单做法（一次批量请求对 Yahoo 仍是一个请求）；若实测
     触发限流，再加「同一个 D 的可重试重算每天最多 N 次」的退避，记进 BACKLOG；
@@ -687,8 +693,9 @@ Server Component 的输出会在 RSC flight 里再序列化一次，HTML 增量�
     （日期照实标注），下一个 daily 槽自己的重验证会把页面刷新；
   - `config/distribution.yaml` 的 `enabled` **只管前端**（显不显示新列与阵列），管道只认仓库变量
     `DISTRIBUTION_ENABLED`，所以上线步骤 2 手动跑管道时 `enabled` 仍是 `false` 不影响写库；
-  - 「启用标的」取自 `config/universe.yaml` 的 `enabled`，与价格管道同一来源（daily 每跑把它同步进
-    `symbols.enabled`，前端与不变式 6 读的就是那一列）；
+  - 「启用标的」：计算集合与幂等判定取自 `config/universe.yaml` 的 `enabled`，与价格管道同一来源；
+    规则 1 与不变式 6 读 `symbols.enabled`（daily 每跑把前者同步进后者）。两者只在 daily 同步失败时短暂不一致，
+    结果是响亮的 `source_mismatch` 或事务失败，下一跑自愈；
   - 视图 `v_distribution_latest` 用 `security_invoker = true`（同 0001 的 `v_strength_enriched`，走基表 RLS）；
     anon 对基表与视图都只有 `select`，`pipeline_writer` 对基表 `select/insert/update`、对视图 `select`；
   - 抓取起点：用交易所日历把「截至 D 的最近 1,400 个交易日」换算成起止日期，再交给 `yfinance_frame`。
@@ -697,6 +704,8 @@ Server Component 的输出会在 RSC flight 里再序列化一次，HTML 增量�
   免得主文件 27 条里任何一条变红都连带分布 workflow 变红（告警互相串扰）。distribution workflow
   只跑这 6 条；上线那个 PR（§9 步骤 3）让 keepalive 也跑这个文件，同时把新表与视图加进授权矩阵，
   并补一条否定式断言「`pipeline_writer` 对 `distribution_daily` 没有 DELETE」
+  （授权矩阵本身在 `invariants.sql` 里，这几个条目跟着它放主文件；它们是权限断言，不是分布数据断言，
+  迁移执行后才合并，不会让主文件提前变红）
   （RLS 由现有的「public 下所有表都开 RLS」通用断言覆盖）：
   1. 每行分位数单调不减（`q025 ≤ … ≤ q975`）；
   2. `status = 'ok'` ⇔ 分位数、σ、概率全部非 NULL 且有限，概率在 [0, 1] 内；
