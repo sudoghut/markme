@@ -484,7 +484,7 @@ export function esc(s: string): string {
 export function fanSvg(row: DistRow, upTo: number, M: number, lowers: number[], summary: string): string {
   const parts: string[] = [];
   // §7：role="img" + aria-labelledby 指向自己的 <title>；id 只留字母数字，免得标的代码里的字符破坏属性。
-  const tid = `dist-t-${row.symbol.replace(/[^A-Za-z0-9]/g, "_")}`;
+  const tid = `dist-t-${[...row.symbol].map((ch) => (/[A-Za-z0-9]/.test(ch) ? ch : `_${ch.codePointAt(0)}_`)).join("")}`;
   const zeroY = half(yAt(0, M)) + 0.5;
   parts.push(
     `<svg xmlns='http://www.w3.org/2000/svg' width='${CARD.w}' height='${CARD.h}' role='img' aria-labelledby='${tid}' style='display:block'>`,

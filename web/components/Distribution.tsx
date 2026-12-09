@@ -272,7 +272,7 @@ function DetailsTables({ items, skill }: { items: ArrayItem[]; skill: SkillPoint
         </table>
       </div>
       <div role="region" aria-label="各期限相对历史分布的优势" tabIndex={0} className="mt-3 overflow-auto">
-        <table className="num border-collapse">
+        <table className="num min-w-[24rem] border-collapse">
           <caption className="py-1 text-left text-zinc-400">
             底部色带的文字版：各期限相对历史分布的优势；下限 = 95% 置信区间下限（开发期，开盘锚定版本；1–2 日只作示意）
           </caption>
