@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
@@ -190,6 +191,8 @@ def run_distribution(
     prelim = {dt for dt, p in flags if p}
     d = anchor_date([dt for dt, _ in flags], list(prelim))
     if d is None:
+        if fixed_date is not None:
+            raise ValueError(f"指定的日期 {fixed_date}：近 30 天没有全员定稿的价格日期")
         report.skipped = "近 30 天没有全员定稿的价格日期"
         return report
     if fixed_date is not None:
@@ -378,16 +381,29 @@ def main(argv: list[str] | None = None) -> int:
     fixed: date | None = None
     if raw_date:
         try:
-            if len(raw_date) != 10:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_date):
                 raise ValueError(raw_date)
             fixed = date.fromisoformat(raw_date)
         except ValueError:
             sys.stderr.write(f"DISTRIBUTION_DATE 不是 YYYY-MM-DD：{raw_date!r}\n")
             return 1
     now = datetime.now(tz=ET)
+    try:
+        report = _run_main(dsn, cfg, symbols, now, fixed)
+    except ValueError as e:
+        # 手动指定的日期不合规（不是近 30 天里的全员定稿日）：干净地报一行、非零退出。
+        sys.stderr.write(f"{e}\n")
+        return 1
+    sys.stdout.write(f"{'ok' if report.exit_code == 0 else 'failed'}: {report.describe()}\n")
+    return report.exit_code
+
+
+def _run_main(
+    dsn: str, cfg: DistributionConfig, symbols: list[str], now: datetime, fixed: date | None
+) -> DistributionReport:
     today = now.date()
     with connect(dsn) as conn:
-        report = run_distribution(
+        return run_distribution(
             conn,
             cfg,
             symbols,
@@ -399,8 +415,6 @@ def main(argv: list[str] | None = None) -> int:
             vendor_deadline=load_config().app.vendor_deadline_et,
             fixed_date=fixed,
         )
-    sys.stdout.write(f"{'ok' if report.exit_code == 0 else 'failed'}: {report.describe()}\n")
-    return report.exit_code
 
 
 if __name__ == "__main__":  # pragma: no cover

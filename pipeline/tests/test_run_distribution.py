@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import date
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 import pandas as pd
 
 from pipeline import run_distribution as R
+from pipeline.calendar_gate import ET
 from pipeline.distribution.config import load_distribution_config
 from pipeline.distribution.model import HORIZONS
 from pipeline.tests.test_distribution_checks import _raw, _sessions
@@ -368,6 +369,21 @@ def test_fixed_date_recomputes_that_day(monkeypatch: Any) -> None:
         monkeypatch, flags=[(latest, False), (old, False)], closes=closes, done=set(), sessions=s
     )
     monkeypatch.setattr(R, "sessions_until", lambda cal, d, n: [x for x in s if x <= d][-n:])
+    # 幂等判定与收盘对账也必须用固定的那一天，不是规则 1 的 D。
+    seen: list[date] = []
+
+    def done_for(
+        conn: Any, d: date, h: str, syms: list[str], computed_after: Any = None
+    ) -> set[str]:
+        seen.append(d)
+        return set()
+
+    def closes_for(conn: Any, d: date) -> Mapping[str, float | None]:
+        seen.append(d)
+        return closes
+
+    monkeypatch.setattr(R, "terminal_symbols_for", done_for)
+    monkeypatch.setattr(R, "closes_on", closes_for)
     ends: list[date] = []
 
     def fetch(syms: list[str], a: date, b: date) -> pd.DataFrame:
@@ -383,8 +399,12 @@ def test_fixed_date_recomputes_that_day(monkeypatch: Any) -> None:
         fetch=fetch,
         budget=_Budget(),
         fixed_date=old,
+        # 生产里重算旧日期总是在次日复核之后、供应商结算之后：走那条路径。
+        now=datetime.combine(latest + timedelta(days=1), time(12, 0), tzinfo=ET),
+        vendor_deadline=time(22, 30),
     )
     assert rep.day == old and ends == [old]
+    assert seen and all(x == old for x in seen)
     assert rep.exit_code == 0 and rep.statuses == {"AAA": "ok"}
     assert {r["date"] for r in written[0]} == {old}
 
@@ -420,3 +440,34 @@ def test_main_rejects_malformed_date(monkeypatch: Any) -> None:
     for bad in ("2026-12-8", "2026/12/08", "yesterday", "2026-13-01"):
         monkeypatch.setenv("DISTRIBUTION_DATE", bad)
         assert R.main([]) == 1
+
+
+def test_fixed_date_without_any_final_day_is_an_error(monkeypatch: Any) -> None:
+    import pytest
+
+    s = _sessions(1400)
+    _patch(monkeypatch, flags=[(s[-1], True)], closes={}, done=set(), sessions=s)
+    with pytest.raises(ValueError):
+        _run(
+            None,
+            _cfg(1400),
+            ["AAA"],
+            today=s[-1],
+            calendar=None,
+            fetch=lambda *a: None,
+            budget=_Budget(),
+            fixed_date=s[-1],
+        )
+
+
+def test_main_rejects_iso_week_form_and_reports_bad_date_cleanly(monkeypatch: Any) -> None:
+    monkeypatch.setenv("MARKME_DB_URL", "postgresql://invalid")
+    monkeypatch.setenv("DISTRIBUTION_DATE", "2026-W50-1")
+    assert R.main([]) == 1
+
+    def boom(*a: Any) -> Any:
+        raise ValueError("指定的日期 2026-12-01 不是近 30 天里不晚于 D 的全员定稿日")
+
+    monkeypatch.setattr(R, "_run_main", boom)
+    monkeypatch.setenv("DISTRIBUTION_DATE", "2026-12-01")
+    assert R.main([]) == 1

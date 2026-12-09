@@ -58,7 +58,8 @@ __all__ = [
 TAUS = np.round(np.arange(1, 100) / 100.0, 2)
 STORE_LEVELS: tuple[float, ...] = (0.025, 0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95, 0.975)
 HORIZONS: tuple[int, ...] = tuple(range(1, 31))
-#: 规格版本与漂移处理（M20 / low-buy T-029），测试断言与夹具 ``spec`` 相同。
+#: 规格版本与漂移处理（M20 / low-buy T-029）的**标签**：代码不读它们，测试断言与夹具 ``spec`` 相同，
+#: 防止重抄夹具时换了规格而代码没跟上；数值上的保护是等价测试。
 FORMULA_VERSION = 2
 DRIFT = "demeaned-path-linear"
 FIT_W = 750

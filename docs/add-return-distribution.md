@@ -907,7 +907,7 @@ M18、M19 可以在 T-028 出结论之前上线：那时区间一律按「未验
 2. 管道 PR 合并（模型去漂移、夹具、`config/distribution.yaml` 的 `spec_hash` = `603bcf16…`；测试断言它等于前端常量
    `DRIFT_REMOVED_SPEC`）。随即手动触发一次 `distribution`：`spec_hash` 变了，当前 D 整日重算，页面切到新句。
 3. 旧日期：`select distinct date from distribution_daily where spec_hash <> '<v2>' order by date`（只读）列出，
-   每个日期手动触发一次、输入 `date`。`date` 经 `env` 传入（§8.3 基线，不在 `run:` 里内插），
+   每个日期手动触发一次、输入 `date`（只能是近 30 天里的日期：管道只看近 30 天的价格标志；现有 v1 日期都在这个范围内）。`date` 经 `env` 传入（§8.3 基线，不在 `run:` 里内插），
    校验 `YYYY-MM-DD`、是交易日、不晚于规则 1 的 D；其余规则（全员定稿、收盘对账、终态幂等）照旧。
    `concurrency` 组会让排队中的手动触发被后来的定时触发顶掉，所以每次触发后确认那一跑确实跑完；
    旧日期上的可重试状态（`fetch_failed` 等）不报警（不变式 6 只看最新日），重跑到该日全部标的为终态为止，
