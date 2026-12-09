@@ -71,3 +71,25 @@ export function displayColumns(): { id: string; display: DisplaySpec }[] {
   }
   return out;
 }
+
+// ---------------------------------------------------------------------------
+// 收益分布（docs/add-return-distribution.md）
+// ---------------------------------------------------------------------------
+
+/** `config/distribution.yaml` 里前端用到的部分。`enabled` **只管前端**（§8）。 */
+export type DistributionConfig = { enabled: boolean; table_horizon: number; spec_hash: string };
+
+export type SkillPoint = { h: number; s: number; lo: number; hi: number };
+
+/** `config/distribution_evidence.yaml`：照抄自 low-buy 的研究结论快照（§3），每块各带出处。 */
+export type Evidence = {
+  blocks: {
+    skill: { anchor: string; pool: string; source: { commit: string; file: string }; by_horizon: SkillPoint[] };
+    gate: { anchor: string; source: { commit: string; file: string }; content_horizon: { label: string } };
+    direction: { source: { commit: string; file: string }; brier_skill: Record<string, number> };
+    coverage?: { anchor: string; spec_hash: string; source: { commit: string; file: string } };
+  };
+};
+
+export const distribution = read<DistributionConfig>("distribution.yaml");
+export const evidence = read<Evidence>("distribution_evidence.yaml");
