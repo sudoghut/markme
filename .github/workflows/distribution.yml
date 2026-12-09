@@ -1,0 +1,54 @@
+name: distribution
+
+# 收益分布（docs/add-return-distribution.md §8，M18）。
+#
+# **与 daily.yml 完全独立**：不同 workflow、不同进程、不同并发组、不写 private.runs、不写价格。
+# 它的任何故障都不该有办法（哪怕间接地）影响价格管道的状态码、重试或告警。
+#
+# 触发：daily 每跑完一次（临时那一跑与定稿那一跑都会触发）由 workflow_run 接上，
+# 外加晚间一个 cron 兜底。每一跑先定计算日 D（只认全员定稿的日子），D 已经算过且全部是终态就退出，
+# 所以多次触发不会多次抓取（§2.2 幂等只认终态）。
+#
+# **仓库变量 DISTRIBUTION_ENABLED 守着整条 workflow**：迁移 0005 执行之前不跑，
+# 所以代码可以先于迁移合并（§9 上线步骤）。
+on:
+  workflow_run:
+    workflows: [daily]
+    types: [completed]
+  schedule:
+    - cron: "15 4 * * 2-6" # 04:15 UTC 兜底（美东前一晚 23:15 / 00:15）
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: markme-distribution
+  cancel-in-progress: false
+
+jobs:
+  run:
+    if: vars.DISTRIBUTION_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+          python-version: "3.13"
+
+      - run: uv sync --locked
+
+      - name: 跑分布管道
+        # secret 挂在 step 级（§8.3）。退出码：有标的处于可重试状态 → 非零，workflow 变红。
+        env:
+          MARKME_DB_URL: ${{ secrets.MARKME_DB_URL }}
+        run: uv run python -m pipeline.run_distribution
+
+      - name: 分布不变式（连库跑，以 pipeline_writer 身份）
+        if: always()
+        env:
+          MARKME_DB_URL: ${{ secrets.MARKME_DB_URL }}
+        run: uv run python -m pipeline.check_invariants --file distribution

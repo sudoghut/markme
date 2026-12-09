@@ -1,0 +1,33 @@
+# 收益分布（docs/add-return-distribution.md，M18 / M19）。
+#
+# 单独成文件，不并进 pipeline.config.Config：分布管道与价格管道互不依赖，
+# 这份可选板块的配置写错，不该让 run_daily 的 load_config 起不来（同 macro.yaml）。
+
+# 前端是否显示这一块（§5.5 的 hidden）。迁移 0005 执行、管道跑过一次之后，
+# 用一个单独的小 PR 改成 true（§9 上线步骤 3）。管道本身由仓库变量
+# DISTRIBUTION_ENABLED 守着，不读这一项。
+enabled: false
+
+# §2.2：回填深度 = 每次重抓窗口 = 同一个数，只对这个管道生效，不动 app.yaml 的 400。
+# 必须 ≥ 模型的最短可用历史 1,312 根（1,260 + 22 + 30），由 config 校验与测试绑定。
+lookback_bars: 1400
+
+# 全池表格新列的期限（§4.1）。
+table_horizon: 10
+
+# low-buy 等价夹具的 spec_hash（§3.2）。**照抄** pipeline/tests/fixtures/close_anchor/expected.json，
+# 不自己算；test_distribution_config.py 断言两处相同。写进每一行分布结果。
+spec_hash: "0b1302dfe2ea5328b32249faaad1895d5087eaf3326a3ca3571de2dc74e7c034"
+
+# §2.4 规则 4：历史比 1,400 个交易日短（上市晚于窗口起点）的标的必须在这里登记，
+# 才会按 insufficient_history 处理；没登记的一律按缺口记 missing_session（可重试）。
+# 现有 17 只都上市很久，名单为空 —— 否则供应商一次截断的响应会被当成终态。
+short_history: []
+
+# §2.4 规则 3：D 日原始收盘价与 prices_daily.close 的相对容差。
+close_rtol: 1.0e-6
+
+# 抓取礼仪（§7.3.1）：一次批量请求，失败按全站的退避重试。
+request_interval_seconds: 2.0
+max_requests_per_run: 4
+retry_max_attempts: 3

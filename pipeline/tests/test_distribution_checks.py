@@ -1,0 +1,164 @@
+"""``pipeline/distribution/checks.py``：计算日与窗口检查（§2.4）。合成数据，不连网。"""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+import numpy as np
+import pandas as pd
+
+from pipeline.distribution import checks as C
+
+
+def _sessions(n: int, end: date = date(2026, 12, 4)) -> list[date]:
+    days: list[date] = []
+    d = end
+    while len(days) < n:
+        if d.weekday() < 5:
+            days.append(d)
+        d -= timedelta(days=1)
+    return days[::-1]
+
+
+def _raw(sessions: list[date], symbol: str = "AAA", seed: int = 1) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+    n = len(sessions)
+    c = 100 * np.exp(np.cumsum(rng.normal(0, 0.01, n)))
+    o = c * np.exp(rng.normal(0, 0.003, n))
+    h = np.maximum(o, c) * 1.005
+    lo = np.minimum(o, c) * 0.995
+    f = np.ones(n)
+    f[: n // 2] = 0.99
+    return pd.DataFrame(
+        {
+            "symbol": symbol,
+            "date": sessions,
+            "open": o,
+            "high": h,
+            "low": lo,
+            "close": c,
+            "adj_close": c * f,
+            "volume": 1000,
+            "source": "yfinance",
+        }
+    )
+
+
+def _call(raw: pd.DataFrame, sessions: list[date], db_close: float | None = None) -> C.WindowResult:
+    d = sessions[-1]
+    if db_close is None:
+        db_close = round(float(raw.loc[raw["date"] == d, "close"].iloc[0]), 4)
+    return C.prepare_window(raw, "AAA", d=d, sessions=sessions, db_close=db_close, close_rtol=1e-6)
+
+
+def test_anchor_date_skips_days_with_any_preliminary_row() -> None:
+    d1, d2, d3 = date(2026, 12, 2), date(2026, 12, 3), date(2026, 12, 4)
+    assert C.anchor_date([d1, d2, d3], [d3]) == d2
+    assert C.anchor_date([d1, d2, d3], []) == d3
+    assert C.anchor_date([d1], [d1]) is None
+
+
+def test_ok_window() -> None:
+    s = _sessions(60)
+    r = _call(_raw(s), s)
+    assert r.status == "ok"
+    assert r.frame is not None and len(r.frame) == 60
+    assert list(r.frame.columns) == ["open", "high", "low", "close", "adj_close"]
+
+
+def test_rows_after_d_are_dropped() -> None:
+    """交易时段里正在成形的当天 bar 晚于 D，丢掉，不当成 D。"""
+    s = _sessions(60)
+    raw = _raw(_sessions(61, end=s[-1] + timedelta(days=3)))
+    raw = raw[raw["date"] >= s[0]]
+    r = _call(raw, s)
+    assert r.status == "ok" and r.frame is not None and len(r.frame) == 60
+
+
+def test_missing_d_bar() -> None:
+    s = _sessions(60)
+    raw = _raw(s)
+    raw = raw[raw["date"] < s[-1]]
+    assert _call(raw, s, db_close=100.0).status == "missing_session"
+
+
+def test_gap_in_window() -> None:
+    s = _sessions(60)
+    raw = _raw(s).drop(index=30)
+    assert _call(raw, s).status == "missing_session"
+
+
+def test_short_suffix_needs_registration() -> None:
+    """抓到的是日历的一段连续后缀：没登记的按缺口（可重试），登记过的窗口照用、交给模型判历史不足。"""
+    s = _sessions(60)
+    raw = _raw(s).iloc[20:].reset_index(drop=True)
+    assert _call(raw, s).status == "missing_session"
+    d = s[-1]
+    db = round(float(raw["close"].iloc[-1]), 4)
+    r = C.prepare_window(
+        raw, "AAA", d=d, sessions=s, db_close=db, close_rtol=1e-6, short_history=True
+    )
+    assert r.status == "ok" and r.frame is not None and len(r.frame) == 40
+
+
+def test_duplicate_and_extra_dates() -> None:
+    s = _sessions(60)
+    raw = _raw(s)
+    dup = pd.concat([raw, raw.iloc[[-1]]], ignore_index=True)
+    assert _call(dup, s).status == "missing_session"
+    extra = raw.copy()
+    extra.loc[30, "date"] = s[30] + timedelta(days=1) if s[30].weekday() < 4 else s[30]
+    if extra["date"].iloc[30] != s[30]:
+        assert _call(extra, s).status == "missing_session"
+
+
+def test_missing_ohlc() -> None:
+    s = _sessions(60)
+    raw = _raw(s)
+    raw.loc[10, "high"] = np.nan
+    assert _call(raw, s).status == "missing_ohlc"
+
+
+def test_bad_low_caught_by_range_check() -> None:
+    """check_sanity 拦不住的那根坏 L = 0.01（L ≤ O、L ≤ C 都成立）。"""
+    s = _sessions(60)
+    raw = _raw(s)
+    raw.loc[25, "low"] = 0.01
+    r = _call(raw, s)
+    assert r.status == "bad_bar"
+    assert "H/L" in r.detail or "低点" in r.detail
+
+
+def test_bad_high_caught() -> None:
+    s = _sessions(60)
+    raw = _raw(s)
+    raw.loc[25, "high"] = float(raw["close"].iloc[25]) * 3
+    assert _call(raw, s).status == "bad_bar"
+
+
+def test_source_mismatch_and_null_close() -> None:
+    s = _sessions(60)
+    raw = _raw(s)
+    assert _call(raw, s, db_close=123.4567).status == "source_mismatch"
+    r = C.prepare_window(raw, "AAA", d=s[-1], sessions=s, db_close=None, close_rtol=1e-6)
+    assert r.status == "source_mismatch"
+
+
+def test_close_compared_at_db_precision() -> None:
+    """低价股：库里 close 只有 4 位小数，抓到的值要先取整再比。"""
+    s = _sessions(60)
+    raw = _raw(s)
+    raw["close"] = raw["close"] / 50.0
+    raw["adj_close"] = raw["adj_close"] / 50.0
+    for k in ("open", "high", "low"):
+        raw[k] = raw[k] / 50.0
+    last = float(raw["close"].iloc[-1])
+    db = round(last, 4)
+    assert abs(last - db) / db > 1e-6 or abs(last - db) == 0  # 低价时末位取整就超过相对容差
+    assert _call(raw, s, db_close=db).status == "ok"
+
+
+def test_fetch_failed() -> None:
+    s = _sessions(60)
+    raw = _raw(s, symbol="BBB")
+    assert _call(raw, s, db_close=1.0).status == "fetch_failed"
