@@ -230,31 +230,6 @@ def test_flat_bar_older_than_recent_window_is_accepted() -> None:
     assert _call(raw, s).status == "ok"
 
 
-def test_d_day_ohl_reconciled() -> None:
-    s = _sessions(60)
-    raw = _raw(s)
-    d = s[-1]
-    last = raw[raw["date"] == d].iloc[0]
-    db_close = round(float(last["close"]), 4)
-    o, h, lo = (round(float(last[k]), 4) for k in ("open", "high", "low"))
-    good: tuple[float | None, float | None, float | None] = (o, h, lo)
-    ok = C.prepare_window(
-        raw, "AAA", d=d, sessions=s, db_close=db_close, close_rtol=1e-6, db_ohl=good
-    )
-    assert ok.status == "ok"
-    bad: tuple[float | None, float | None, float | None] = (o, h * 1.01, lo)
-    r = C.prepare_window(
-        raw, "AAA", d=d, sessions=s, db_close=db_close, close_rtol=1e-6, db_ohl=bad
-    )
-    assert r.status == "source_mismatch" and "high" in r.detail
-    # 库里为空的分量（Stooq 行）不比。
-    none_ohl = (None, None, None)
-    r2 = C.prepare_window(
-        raw, "AAA", d=d, sessions=s, db_close=db_close, close_rtol=1e-6, db_ohl=none_ohl
-    )
-    assert r2.status == "ok"
-
-
 def test_unadjusted_two_for_one_split_caught() -> None:
     """供应商漏调的 2:1 拆股：Close 与 AdjClose 同时减半（f 不变），简单收益恰好 −50%。"""
     s = _sessions(60)

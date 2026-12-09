@@ -654,19 +654,6 @@ def closes_on(conn: psycopg.Connection[Any], day: date) -> dict[str, float | Non
         return {str(r[0]): (None if r[1] is None else float(r[1])) for r in cur.fetchall()}
 
 
-def ohl_on(
-    conn: psycopg.Connection[Any], day: date
-) -> dict[str, tuple[float | None, float | None, float | None]]:
-    """``prices_daily`` 在 ``day`` 的原始 ``(open, high, low)``（§2.4 规则 6 的 D 日对账）。"""
-
-    def _f(v: Any) -> float | None:
-        return None if v is None else float(v)
-
-    with conn.cursor() as cur:
-        cur.execute("select symbol, open, high, low from prices_daily where date = %s", (day,))
-        return {str(r[0]): (_f(r[1]), _f(r[2]), _f(r[3])) for r in cur.fetchall()}
-
-
 def terminal_symbols_for(
     conn: psycopg.Connection[Any], day: date, spec_hash: str, symbols: Sequence[str]
 ) -> set[str]:

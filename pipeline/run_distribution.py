@@ -21,7 +21,7 @@ from __future__ import annotations
 import os
 import sys
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -37,7 +37,6 @@ from pipeline.store import (
     closes_on,
     connect,
     data_transaction,
-    ohl_on,
     price_date_flags,
     terminal_symbols_for,
     upsert_distribution,
@@ -175,6 +174,8 @@ def run_distribution(
     fetch: Callable[[list[str], date, date], pd.DataFrame],
     budget: RequestBudget | None = None,
     revalidate: Callable[[], str | None] | None = None,
+    now: datetime | None = None,
+    vendor_deadline: time | None = None,
 ) -> DistributionReport:
     """跑一次。``fetch``、``calendar``、``today`` 可注入 —— 测试不连网、不看真实时钟。"""
     report = DistributionReport()
@@ -184,6 +185,14 @@ def run_distribution(
         report.skipped = "近 30 天没有全员定稿的价格日期"
         return report
     report.day = d
+    # §2.4 规则 1 的时间条件：D 当晚供应商结算完（vendor_deadline_et）之前不算 D。
+    # daily 在收盘后 final_settle_minutes 就定稿，而 Yahoo 约 22:15 ET 才结算完 O/H；在那之前抓到的
+    # 未结算 bar 会让 σ 偏窄，且结果是终态、不再重算。
+    if now is not None and vendor_deadline is not None:
+        cutoff = datetime.combine(d, vendor_deadline, tzinfo=ET)
+        if now < cutoff:
+            report.skipped = f"{d} 的供应商结算时刻 {vendor_deadline} ET 还没到"
+            return report
     done = terminal_symbols_for(conn, d, cfg.spec_hash, symbols)
     pending = [s for s in symbols if s not in done]
     if not pending:
@@ -199,7 +208,6 @@ def run_distribution(
     # 只抓、只重算非终态的标的：一次局部失败的重抓不能把早先 ok 的行改写成失败（§2.2）。
     raw = bud.request(lambda: fetch(pending, sessions[0], d), what="yfinance 日线（分布窗口）")
     db = closes_on(conn, d)
-    db_ohl = ohl_on(conn, d)
 
     all_rows: list[dict[str, Any]] = []
     for sym in pending:
@@ -211,7 +219,6 @@ def run_distribution(
             db_close=db.get(sym),
             close_rtol=cfg.close_rtol,
             short_history=sym in cfg.short_history,
-            db_ohl=db_ohl.get(sym),
         )
         rows, final = rows_for_symbol(
             sym, d, w.status, window=w.frame, close_used=w.close_used, spec_hash=cfg.spec_hash
@@ -259,7 +266,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     cfg = load_distribution_config()
     symbols = [s.symbol for s in load_config().universe.symbols if s.enabled]
-    today = datetime.now(tz=ET).date()
+    now = datetime.now(tz=ET)
+    today = now.date()
     with connect(dsn) as conn:
         report = run_distribution(
             conn,
@@ -269,6 +277,8 @@ def main(argv: list[str] | None = None) -> int:
             calendar=load_calendar(),
             fetch=lambda syms, start, end: yfinance_frame(syms, start, end),
             revalidate=_revalidate_site,
+            now=now,
+            vendor_deadline=load_config().app.vendor_deadline_et,
         )
     sys.stdout.write(f"{'ok' if report.exit_code == 0 else 'failed'}: {report.describe()}\n")
     return report.exit_code
