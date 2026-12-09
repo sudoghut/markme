@@ -260,3 +260,10 @@ Review 闸门产出的 nice-to-have：**不阻塞当前里程碑，但也不该�
   （pre-existing；M15 只收紧覆盖，没收窄比较范围）。
 - 跨 NaN close 的跳变检测不到（比值是 NaN，pre-existing）；yfinance 若给出重复日期，merge 成笛卡尔积。
 - `flagged` 与 `gap["date"]` 靠同一种日期类型才对得上；没有断言守着。类型若变，是**失败即关**（全剔除），不是放行。
+
+## M17 留下的（收益分布设计稿，`docs/add-return-distribution.md`）
+
+- 窗口里一根**真实存在**的历史坏 bar 会让该标的连续数年 `bad_bar`（§2.4 规则 5）；需要时加人工豁免途径（按日期登记、带理由）。
+- 只要有一只标的处于可重试状态，daily 的每次触发都会重抓（§8）；若实测触发 Yahoo 限流，加「同一个 D 的可重试重算每天最多 N 次」的退避。
+- Stooq 定稿的那一天，`prices_daily.close` 为 NULL，分布记 `source_mismatch`，这个 D 内不会自愈，workflow 全天红（§2.4 规则 3）；处理办法待定（例如改为终态的单独状态）。
+- 停用标的的旧行与 `spec_hash` 变更同日发生时，不变式 3 可能红；出现时手工清理。
