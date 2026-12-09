@@ -33,6 +33,10 @@ jobs:
         env:
           MARKME_DB_URL: ${{ secrets.MARKME_DB_URL }}
         run: uv run python -m pipeline.check_invariants
+      - name: 收益分布的不变式（docs/add-return-distribution.md §8；始终在单独的文件里）
+        env:
+          MARKME_DB_URL: ${{ secrets.MARKME_DB_URL }}
+        run: uv run python -m pipeline.check_invariants --file distribution
       - name: anon 越权集成测试（§9.3.3）
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}

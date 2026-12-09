@@ -160,9 +160,23 @@ from (values
   ('pipeline_writer', 'fomc_meetings',       'DELETE'),
   ('pipeline_writer', 'private.macro_fetch_state', 'SELECT'),
   ('pipeline_writer', 'private.macro_fetch_state', 'INSERT'),
-  ('pipeline_writer', 'private.macro_fetch_state', 'UPDATE')
+  ('pipeline_writer', 'private.macro_fetch_state', 'UPDATE'),
+  -- 收益分布（0005，M18；上线 PR 加入）。整日 upsert，**不给 DELETE**（见下面那条否定式）。
+  ('anon',            'distribution_daily',    'SELECT'),
+  ('anon',            'v_distribution_latest', 'SELECT'),
+  ('pipeline_writer', 'distribution_daily',    'SELECT'),
+  ('pipeline_writer', 'distribution_daily',    'INSERT'),
+  ('pipeline_writer', 'distribution_daily',    'UPDATE'),
+  ('pipeline_writer', 'v_distribution_latest', 'SELECT')
 ) as t(role, rel, priv)
 where not has_table_privilege(t.role, t.rel, t.priv)
+
+union all
+
+-- 否定式：写入角色对 distribution_daily 没有 DELETE（每个 (symbol, date) 整 30 行一起 upsert，用不着删；
+-- docs/add-return-distribution.md §8）。
+select 'pipeline_writer 不该有 DELETE on distribution_daily'
+where has_table_privilege('pipeline_writer', 'distribution_daily', 'DELETE')
 
 union all
 

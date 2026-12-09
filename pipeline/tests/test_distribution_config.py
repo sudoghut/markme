@@ -21,7 +21,7 @@ DIST_SQL = ROOT / "supabase" / "invariants_distribution.sql"
 def test_real_config_loads() -> None:
     cfg = load_distribution_config()
     assert cfg.lookback_bars >= MIN_BARS
-    assert cfg.enabled is False  # 上线前必须是 false（§9 步骤 3 用单独的 PR 改）
+    assert cfg.enabled is True  # 已上线（§9 步骤 3 的上线 PR）
 
 
 def test_spec_hash_copied_from_fixture() -> None:
@@ -60,8 +60,19 @@ def test_distribution_invariants_parse() -> None:
 
 
 def test_distribution_invariants_not_in_keepalive_file() -> None:
-    """上线前不得混进 keepalive 跑的 invariants.sql（表不存在会让它天天红）。"""
-    assert "distribution_daily" not in INVARIANTS_SQL.read_text(encoding="utf-8")
+    """分布的**数据**断言始终留在 invariants_distribution.sql（§8）：主文件里只有授权矩阵的条目。"""
+    main = {a.name for a in parse_invariants(INVARIANTS_SQL)}
+    dist = {a.name for a in parse_invariants(DIST_SQL)}
+    assert not (main & dist)
+    assert not any("distribution_daily" in n for n in main)
+
+
+def test_keepalive_runs_distribution_invariants() -> None:
+    """上线后 keepalive 也跑分布的不变式（§9 上线步骤 3）。"""
+    wf = (
+        Path(__file__).resolve().parents[2] / ".github" / "workflows" / "keepalive.yml"
+    ).read_text(encoding="utf-8")
+    assert "check_invariants --file distribution" in wf
 
 
 def test_view_omits_direction_fields() -> None:
