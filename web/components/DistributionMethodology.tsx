@@ -1,0 +1,152 @@
+/**
+ * 方法论页的「收益分布」一节（docs/add-return-distribution.md §6）。主看板上的克制要靠这里兑现：
+ * 研究依据全部来自快照（`config/distribution_evidence.yaml`），每条带 low-buy 的提交哈希。
+ */
+import { distribution as distCfg, evidence } from "@/lib/config";
+import { COLORS, DRIFT_NOTE } from "@/lib/distribution";
+
+const W = 320;
+const H = 150;
+const PAD = { left: 40, right: 8, top: 8, bottom: 22 };
+
+function pct(x: number, d = 1): string {
+  const body = Math.abs(x * 100).toFixed(d);
+  if (Number(body) === 0) return `${body}%`;
+  return `${x > 0 ? "+" : "−"}${body}%`;
+}
+
+/** 技能曲线小图：√h 刻度 × 相对历史分布的优势，带 95% 区间带（§6.1 第 3 条）。 */
+function SkillChart() {
+  const pts = evidence.blocks.skill.by_horizon;
+  const lo = Math.min(0, ...pts.map((p) => p.lo));
+  const hi = Math.max(...pts.map((p) => p.hi));
+  const x = (h: number) => PAD.left + ((Math.sqrt(h) - 1) / (Math.sqrt(30) - 1)) * (W - PAD.left - PAD.right);
+  const y = (v: number) => PAD.top + ((hi - v) / (hi - lo)) * (H - PAD.top - PAD.bottom);
+  const band = [...pts.map((p) => `${x(p.h)},${y(p.hi)}`), ...pts.slice().reverse().map((p) => `${x(p.h)},${y(p.lo)}`)].join(" ");
+  const line = pts.map((p) => `${x(p.h)},${y(p.s)}`).join(" ");
+  const first = pts[0]!;
+  const crosses = pts.find((p) => p.lo <= 0);
+  const summary =
+    `相对历史分布的优势：1 日最大约 ${pct(first.s)}` +
+    (crosses ? `，约 ${crosses.h} 日起置信区间跨 0` : "") +
+    `（开发期 2012–2018，描述性，开盘锚定版本）`;
+  return (
+    <svg width={W} height={H} role="img" style={{ display: "block" }} className="mt-3">
+      <title>{summary}</title>
+      <polygon points={band} fill={COLORS.fill80} />
+      <line x1={PAD.left} x2={W - PAD.right} y1={y(0)} y2={y(0)} stroke={COLORS.zinc500} strokeWidth="1" />
+      <polyline points={line} fill="none" stroke={COLORS.zinc200} strokeWidth="1.5" />
+      {[hi, 0].map((v) => (
+        <text key={v} x={PAD.left - 4} y={y(v) + 3.5} textAnchor="end" fontSize="10" fill={COLORS.zinc400}>
+          {pct(v)}
+        </text>
+      ))}
+      {[1, 5, 10, 20, 30].map((h) => (
+        <text
+          key={h}
+          x={x(h)}
+          y={H - 6}
+          textAnchor={h === 1 ? "start" : h === 30 ? "end" : "middle"}
+          fontSize="10"
+          fill={COLORS.zinc400}
+        >
+          {h} 日
+        </text>
+      ))}
+    </svg>
+  );
+}
+
+export function DistributionMethodology() {
+  const b = evidence.blocks;
+  const src = (s: { commit: string; file: string }) => (
+    <span className="num text-zinc-500">
+      （low-buy <code>{s.commit}</code> · <code>{s.file}</code>）
+    </span>
+  );
+  return (
+    <>
+      <h2 id="distribution" className="mt-8 scroll-mt-4 text-base font-medium text-zinc-200">
+        未来 1–30 日的收益分布
+      </h2>
+      <p className="mt-2">
+        这是<strong>按最近一个全员定稿收盘日的波动状态推出的范围</strong>：每只标的各自的 50% / 80% / 95% 区间，
+        期限 1 到 30 个交易日。它<strong>不是</strong>方向预测、<strong>不是</strong>交易信号、<strong>不是</strong>
+        对历史的回测。{DRIFT_NOTE}：分位数是最近 1,260 行标准化收益的经验分位数，强趋势股的区间会整体偏上。
+        方向上，留出期 P(上涨) 的 Brier 技能约为 0（QQQ {pct(b.direction.brier_skill.QQQ ?? 0, 2)}、MU{" "}
+        {pct(b.direction.brier_skill.MU ?? 0, 2)}）{src(b.direction.source)}，所以页面不印中位数、不印上下触及概率。
+      </p>
+
+      <h3 className="mt-4 text-sm font-medium text-zinc-300">怎么算的</h3>
+      <ul className="mt-2 list-disc space-y-1 pl-5">
+        <li>
+          收盘锚定：每晚自抓 1,400 根日线（复权价跨行、同一行的高低点用原始价），用 HAR 回归预测未来 h 日的已实现方差，
+          把过去 1,260 行的收益按预测的 σ 标准化，再按今天的 σ 放回去；目标是从今天收盘到 h 日后收盘的对数收益。
+        </li>
+        <li>
+          只在全员定稿的收盘日计算，D 当晚供应商结算之后才算，次日上午再复核一次；收盘价与页面上的定稿收盘价对账，
+          窗口必须与交易所日历逐日相等，坏 bar、平盘占位 bar、复权序列异常一律拒收，不画。
+        </li>
+        <li>
+          与研究版本（low-buy）逐项等价：同一份合成夹具上，分位数相对误差 ≤ 1e-9；模型指纹 <code className="num">{distCfg.spec_hash.slice(0, 12)}</code>…
+        </li>
+        <li>美元区间按「复权收益 × 当日原始收盘」换算；期限内若有除息，会差一个股息率（单次约 0–40bp）。</li>
+      </ul>
+
+      <h3 className="mt-4 text-sm font-medium text-zinc-300">研究依据</h3>
+      <p className="mt-2">
+        小图底部色带的来源：相对「直接用过去 5 年的历史分布」的改进（qCRPS 技能），开发期 2012–2018，描述性，
+        <strong>开盘锚定版本</strong>，样本是另一组 10 只大型科技股（不是这里的 17 只）{src(b.skill.source)}。
+        收盘锚定在 1 日上与它差别最大，所以色带的 1–2 日只作示意。
+      </p>
+      <SkillChart />
+      <details className="mt-2">
+        <summary className="cursor-pointer py-1 text-xs text-zinc-400">技能曲线的数字</summary>
+        <div role="region" aria-label="各期限相对历史分布的优势（完整）" tabIndex={0} className="overflow-auto">
+          <table className="num border-collapse text-xs">
+            <caption className="py-1 text-left text-zinc-400">
+              各期限的点估计 S 与 95% 置信区间（开发期，描述性，开盘锚定版本）
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col" className="px-2 py-1 text-right">期限</th>
+                <th scope="col" className="px-2 py-1 text-right">S</th>
+                <th scope="col" className="px-2 py-1 text-right">下限</th>
+                <th scope="col" className="px-2 py-1 text-right">上限</th>
+                <th scope="col" className="px-2 py-1 text-left">是否跨 0</th>
+              </tr>
+            </thead>
+            <tbody>
+              {b.skill.by_horizon.map((p) => (
+                <tr key={p.h} className="border-t border-ink-800">
+                  <th scope="row" className="px-2 py-1 text-right font-normal">{p.h} 日</th>
+                  <td className="px-2 py-1 text-right">{pct(p.s, 2)}</td>
+                  <td className="px-2 py-1 text-right">{pct(p.lo, 2)}</td>
+                  <td className="px-2 py-1 text-right">{pct(p.hi, 2)}</td>
+                  <td className="px-2 py-1 text-left">{p.lo > 0 ? "否" : "是"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+      <ul className="mt-3 list-disc space-y-1 pl-5">
+        <li>
+          <strong>未检验</strong>：按事先登记的规则，现有样本太小，测不出文献预期的效应（每个期限都是如此）。
+          这表示<strong>测不出</strong>，不表示<strong>没有</strong>{src(b.gate.source)}。
+        </li>
+        <li>
+          <strong>覆盖率未验证</strong>：收盘锚定版本的区间实际命中率还没有单独检验，所以小图的区间外缘一律画虚线。
+          检验完成后，「没有发现明显偏差」的期限改成实线。
+        </li>
+      </ul>
+
+      <h3 className="mt-4 text-sm font-medium text-zinc-300">已知局限</h3>
+      <ul className="mt-2 list-disc space-y-1 pl-5">
+        <li>长期限区间在 2019–2026 偏窄（来自开盘锚定版本，收盘锚定尚未检验）。</li>
+        <li>MU 的上尾偏厚（同上，来自开盘锚定版本）。</li>
+        <li>样本只覆盖大型科技股；收盘锚定在 1 日上与开盘锚定差别最大。</li>
+      </ul>
+    </>
+  );
+}
