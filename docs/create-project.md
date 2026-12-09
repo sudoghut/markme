@@ -39,9 +39,12 @@
 - 不做用户系统、不做自选股。前端**纯只读** ——
   唯一的写入型交互是 §10.5 的象征性密码表单，它不产生任何用户数据、也不写数据库。
 - 不做个股详情页。单页仪表盘一屏看完当下状态（§10.2）。
-- **不依赖 low-buy 的任何代码、数据或运行环境。** 两个仓库完全独立，
-  markme 自己抓数据、自己算指标、自己存储。唯一的「借用」是标的清单这一
-  份事实，而它会被硬拷贝进 `config/universe.yaml`（见 §2）。
+- **不依赖 low-buy 的任何代码、数据目录或运行环境。** 两个仓库完全独立，
+  markme 自己抓数据、自己算指标、自己存储。借用只有三类硬拷贝：标的清单
+  （`config/universe.yaml`，§2），以及 M18 起的研究结论快照
+  （`config/distribution_evidence.yaml`）与等价夹具
+  （`pipeline/tests/fixtures/close_anchor/`）。后两类都是结构化、只读、带出处提交的文件，
+  理由与规则见 `AGENTS.md`「独立性」与 `docs/add-return-distribution.md` §0.2。
 
 ### 1.3 与 low-buy 的口径差异（必须写进方法论页）
 low-buy 是「在**今日开盘**做决策」的框架，所以它的排名列是 `Mom_20_prev`
@@ -1651,6 +1654,10 @@ schema 本身不足以保证正确 —— `ordinal int unique` 只保证唯一�
 4. **指标的输入必须显式按 `trading_sessions` 过滤，而不是「`prices_daily` 里有什么就用什么」。**
    这是上面第 2 步的兜底：即便有陈旧行残留在价格表里，它也进不了计算窗口。
    这条同时让「日历是唯一事实来源」成为结构性保证，而不是靠对账脚本跑对。
+   **唯一的例外**是收益分布管道（M18，`docs/add-return-distribution.md` §2.4 规则 4）：
+   它要 1,400 个交易日的窗口，而 `trading_sessions` 的左端点只到 `sessions_start_date`，
+   所以它直接用同一个交易所日历（`pipeline.sessions.load_calendar`），并要求抓到的日期集合与日历
+   **完全相等**（不缺、不多、不重复）。它不读 `prices_daily` 的窗口，也不写任何价格。
 5. 对账过程记入 `private.runs.message`，变更触发的重算记为 `partial` 而非静默进行。
 
 > 这不会造成无限重算：地平线延长被显式排除在重算之外，
@@ -2501,7 +2508,8 @@ markme/
 │  └─ reviews/plan-v1.md ...   ← §11.5 的闸门记录
 ├─ LICENSE                     ← public repo 必备，初稿漏了
 ├─ config/
-│  └─ universe.yaml  metrics.yaml  strength.yaml  app.yaml
+│  └─ universe.yaml  metrics.yaml  strength.yaml  app.yaml  macro.yaml
+│     distribution.yaml  distribution_evidence.yaml（后者照抄自 low-buy，见 AGENTS.md「独立性」）
 │                              （前端构建期用 js-yaml 直读，无中间产物）
 ├─ pipeline/                    Python 3.13（依赖锁定到哈希）
 │  ├─ config.py                 pydantic 加载 + 校验
@@ -2514,7 +2522,10 @@ markme/
 │  │  ├─ registry.py  rsi.py  ema.py  alpha_beta.py  momentum.py  strength.py
 │  ├─ store.py                  psycopg 单事务写入 + NaN sanitizer + runs 日志
 │  ├─ run_daily.py  backfill.py
+│  ├─ run_macro.py  macro/      利率政策（M16，独立管道）
+│  ├─ run_distribution.py  distribution/   收益分布（M18，独立管道，自抓 1,400 根、不写价格）
 │  └─ tests/                    golden values / 冻结时钟 DST 测试 / anon 越权测试
+│     └─ fixtures/close_anchor/   等价夹具（照抄自 low-buy，不手改）
 ├─ supabase/
 │  ├─ migrations/0001_init.sql  （只含 revoke/grant、RLS、触发器；**不含 create role**）
 │  └─ invariants.sql            所有必须返回 0 行 / 必须成立的断言（≥ 9 条）：
