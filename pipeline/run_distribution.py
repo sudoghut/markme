@@ -174,7 +174,7 @@ def run_distribution(
         report.skipped = "近 30 天没有全员定稿的价格日期"
         return report
     report.day = d
-    done = distribution_statuses_for(conn, d, cfg.spec_hash)
+    done = distribution_statuses_for(conn, d, cfg.spec_hash, symbols)
     if sum(done.values()) == len(symbols) * len(HORIZONS) and set(done) <= _OK_STATUSES:
         report.skipped = f"{d} 的分布已经写过，且全部是终态（spec_hash 相同）"
         return report

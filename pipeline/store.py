@@ -654,14 +654,15 @@ def closes_on(conn: psycopg.Connection[Any], day: date) -> dict[str, float | Non
 
 
 def distribution_statuses_for(
-    conn: psycopg.Connection[Any], day: date, spec_hash: str
+    conn: psycopg.Connection[Any], day: date, spec_hash: str, symbols: Sequence[str]
 ) -> dict[str, int]:
-    """``day`` 已经写好的、``spec_hash`` 相同的分布行，按状态计数（§2.2 幂等只认终态）。"""
+    """``day`` 已经写好的、``spec_hash`` 相同的、属于 ``symbols``（启用标的）的分布行，按状态计数
+    （§2.2 幂等只认终态；停用标的的旧行不参与判定）。"""
     with conn.cursor() as cur:
         cur.execute(
-            "select status, count(*) from distribution_daily where date = %s and spec_hash = %s "
-            "group by status",
-            (day, spec_hash),
+            "select status, count(*) from distribution_daily "
+            "where date = %s and spec_hash = %s and symbol = any(%s) group by status",
+            (day, spec_hash, list(symbols)),
         )
         return {str(r[0]): int(r[1]) for r in cur.fetchall()}
 
