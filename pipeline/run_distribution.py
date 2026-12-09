@@ -1,0 +1,230 @@
+"""收益分布管道入口（docs/add-return-distribution.md §2、§8，M18）。
+
+**与 ``run_daily`` 完全独立** —— 不同进程、不同 workflow、不写 ``private.runs``、不写任何价格。
+它的任何故障都不该有办法（哪怕间接地）改变价格与指标的状态码、重试或告警。
+
+一跑的步骤：
+
+1. 定计算日 D（§2.4 规则 1）：``prices_daily`` 里没有任何临时行的最新日期。没有 → 正常退出。
+2. 幂等（§2.2）：D 日已经有「标的数 × 30」行、``spec_hash`` 相同、**全部是终态**
+   （``ok`` / ``insufficient_history``）→ 正常退出，不抓取。有可重试状态就整日重算。
+3. 交易所日历上截至 D 的最近 ``lookback_bars`` 个交易日；**一次批量请求**从 yfinance 抓全部标的。
+4. 逐个标的：``checks.prepare_window``（对账、缺口、脏数据）→ 模型 → 30 行。
+5. D 日的全部行**一个事务**写入（upsert，整日覆盖）。
+
+退出码：有标的落在需要人看一眼的状态（``fetch_failed`` / ``missing_ohlc`` / ``missing_session`` /
+``bad_bar`` / ``source_mismatch`` / ``fit_failed``）→ 1；``ok`` 与 ``insufficient_history`` → 0。
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+from pipeline.calendar_gate import ET
+from pipeline.config import load_config
+from pipeline.distribution.checks import anchor_date, prepare_window
+from pipeline.distribution.config import DistributionConfig, load_distribution_config
+from pipeline.distribution.model import HORIZONS, forecast_all
+from pipeline.fetch import yfinance_frame
+from pipeline.sessions import build_sessions, load_calendar
+from pipeline.store import (
+    closes_on,
+    connect,
+    data_transaction,
+    distribution_statuses_for,
+    price_date_flags,
+    upsert_distribution,
+)
+from pipeline.throttle import RequestBudget
+
+if TYPE_CHECKING:  # pragma: no cover - 仅类型
+    from collections.abc import Callable
+
+    import pandas as pd
+    import psycopg
+
+__all__ = ["DistributionReport", "main", "rows_for_symbol", "run_distribution", "sessions_until"]
+
+_Q_COLS = ("q025", "q05", "q10", "q25", "q50", "q75", "q90", "q95", "q975")
+_OK_STATUSES = frozenset({"ok", "insufficient_history"})
+#: 往回看多少个日历日去凑够交易日（1,400 个交易日 ≈ 2,030 个日历日，留余量）。
+_CALENDAR_SPAN_FACTOR = 1.6
+
+
+@dataclass
+class DistributionReport:
+    day: date | None = None
+    skipped: str | None = None
+    statuses: dict[str, str] = field(default_factory=dict)
+    details: dict[str, str] = field(default_factory=dict)
+    rows: int = 0
+
+    @property
+    def exit_code(self) -> int:
+        bad = [s for s in self.statuses.values() if s not in _OK_STATUSES]
+        return 1 if bad else 0
+
+    def describe(self) -> str:
+        if self.skipped:
+            return f"跳过：{self.skipped}"
+        parts = [f"D={self.day}，写入 {self.rows} 行"]
+        parts += [
+            f"{s}: {st}" + (f"（{self.details[s]}）" if s in self.details else "")
+            for s, st in sorted(self.statuses.items())
+            if st != "ok"
+        ]
+        return "；".join(parts)
+
+
+def sessions_until(calendar: Any, d: date, n: int) -> list[date]:
+    """交易所日历上截至 ``d``（含）的最近 ``n`` 个交易日，升序。"""
+    start = d - timedelta(days=int(n * _CALENDAR_SPAN_FACTOR) + 30)
+    days = [s.date for s in build_sessions(calendar, start, d)]
+    if len(days) < n or days[-1] != d:
+        raise RuntimeError(
+            f"交易日历在 {start}..{d} 只给出 {len(days)} 个交易日，或最后一天不是 {d}"
+        )
+    return days[-n:]
+
+
+def rows_for_symbol(
+    symbol: str,
+    d: date,
+    status: str,
+    *,
+    window: pd.DataFrame | None,
+    close_used: float | None,
+    spec_hash: str,
+) -> tuple[list[dict[str, Any]], str]:
+    """一个标的在 D 日的 30 行。非 ok 时分位数、σ、概率全为 NULL。返回 (行, 最终状态)。"""
+    base = {"symbol": symbol, "date": d, "close_used": close_used, "spec_hash": spec_hash}
+    forecasts: dict[int, Any] = {}
+    if status == "ok" and window is not None:
+        try:
+            forecasts = forecast_all(window)
+        except (np.linalg.LinAlgError, FloatingPointError, ValueError):
+            status = "fit_failed"
+            forecasts = {}
+    rows: list[dict[str, Any]] = []
+    for h in HORIZONS:
+        fc = forecasts.get(h)
+        row: dict[str, Any] = {
+            **base,
+            "horizon": h,
+            **{c: None for c in _Q_COLS},
+            "sigma": None,
+            "p_touch_up5": None,
+            "p_touch_up10": None,
+            "p_touch_dn5": None,
+            "p_touch_dn10": None,
+        }
+        if fc is None:
+            row["status"] = status
+        elif fc.status != "ok":
+            row["status"] = fc.status
+        else:
+            qs = fc.stored_quantiles("y")
+            values = [*qs, fc.sigma, *fc.touch.values()]
+            if not all(np.isfinite(v) for v in values):
+                row["status"] = "fit_failed"
+            else:
+                row.update(dict(zip(_Q_COLS, qs, strict=True)))
+                row["sigma"] = fc.sigma
+                for name, p in fc.touch.items():
+                    row[f"p_touch_{name}"] = p
+                row["status"] = "ok"
+        rows.append(row)
+    final = (
+        status
+        if status != "ok"
+        else ("ok" if all(r["status"] in _OK_STATUSES for r in rows) else "fit_failed")
+    )
+    return rows, final
+
+
+def run_distribution(
+    conn: psycopg.Connection[Any],
+    cfg: DistributionConfig,
+    symbols: list[str],
+    *,
+    today: date,
+    calendar: Any,
+    fetch: Callable[[list[str], date, date], pd.DataFrame],
+    budget: RequestBudget | None = None,
+) -> DistributionReport:
+    """跑一次。``fetch``、``calendar``、``today`` 可注入 —— 测试不连网、不看真实时钟。"""
+    report = DistributionReport()
+    flags = price_date_flags(conn, today - timedelta(days=30))
+    d = anchor_date([dt for dt, _ in flags], [dt for dt, prelim in flags if prelim])
+    if d is None:
+        report.skipped = "近 30 天没有全员定稿的价格日期"
+        return report
+    report.day = d
+    done = distribution_statuses_for(conn, d, cfg.spec_hash)
+    if sum(done.values()) == len(symbols) * len(HORIZONS) and set(done) <= _OK_STATUSES:
+        report.skipped = f"{d} 的分布已经写过，且全部是终态（spec_hash 相同）"
+        return report
+
+    sessions = sessions_until(calendar, d, cfg.lookback_bars)
+    bud = budget or RequestBudget(
+        max_requests=cfg.max_requests_per_run,
+        interval_seconds=cfg.request_interval_seconds,
+        retry_max_attempts=cfg.retry_max_attempts,
+    )
+    raw = bud.request(lambda: fetch(symbols, sessions[0], d), what="yfinance 日线（分布窗口）")
+    db = closes_on(conn, d)
+
+    all_rows: list[dict[str, Any]] = []
+    for sym in symbols:
+        w = prepare_window(
+            raw,
+            sym,
+            d=d,
+            sessions=sessions,
+            db_close=db.get(sym),
+            close_rtol=cfg.close_rtol,
+            short_history=sym in cfg.short_history,
+        )
+        rows, final = rows_for_symbol(
+            sym, d, w.status, window=w.frame, close_used=w.close_used, spec_hash=cfg.spec_hash
+        )
+        report.statuses[sym] = final
+        if w.detail:
+            report.details[sym] = w.detail
+        all_rows += rows
+
+    with data_transaction(conn):
+        report.rows = upsert_distribution(conn, all_rows)
+    return report
+
+
+def main(argv: list[str] | None = None) -> int:
+    del argv
+    dsn = os.environ.get("MARKME_DB_URL")
+    if not dsn:
+        sys.stderr.write("缺少 MARKME_DB_URL\n")
+        return 1
+    cfg = load_distribution_config()
+    symbols = [s.symbol for s in load_config().universe.symbols if s.enabled]
+    today = datetime.now(tz=ET).date()
+    with connect(dsn) as conn:
+        report = run_distribution(
+            conn,
+            cfg,
+            symbols,
+            today=today,
+            calendar=load_calendar(),
+            fetch=lambda syms, start, end: yfinance_frame(syms, start, end),
+        )
+    sys.stdout.write(f"{'ok' if report.exit_code == 0 else 'failed'}: {report.describe()}\n")
+    return report.exit_code
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

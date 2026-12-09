@@ -1,0 +1,168 @@
+"""计算日、窗口与对账（docs/add-return-distribution.md §2.4）。纯函数，不连网、不连库。
+
+分布管道自己抓数据，就有「它抓到的和页面显示的不是同一天、同一个收盘价」的风险；
+价格管道又每晚先出临时收盘价（M13），次日才定稿。这里的每一条规则都对应 §2.4 的一条，
+**按标的**判断：一只不过，不影响另外 16 只。
+
+状态的优先级（先命中先返回）与它们的含义：
+
+==================  ===============================================================
+``fetch_failed``     批量请求里没拿到这只（yfinance 对抓不到的 ticker 返回整块 NaN）
+``missing_ohlc``     窗口内 O/H/L/C/AdjClose 有空值（AdjClose 为空会让 f 变 NaN，被静默吞掉）
+``missing_session``  窗口最后一根不是 D，或日期集合与交易日历不完全相等（缺、多、重复）。
+                     例外：在 ``short_history`` 里登记过的标的，抓到的是日历的一段连续**后缀**
+                     （上市晚于窗口起点）时窗口照用，由模型判 ``insufficient_history``
+``bad_bar``          价格管道的 ``check_sanity`` 或本模块的区间检查不通过（§2.4 规则 5）
+``source_mismatch``  D 日的原始收盘价与 ``prices_daily.close`` 对不上
+==================  ===============================================================
+
+``insufficient_history`` 不在这里判：那是模型的事（可用训练行不足 1,260）。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from typing import Literal
+
+import numpy as np
+import pandas as pd
+
+from pipeline.fetch import check_sanity
+
+__all__ = ["WindowResult", "anchor_date", "prepare_window", "range_issues"]
+
+WindowStatus = Literal[
+    "ok", "fetch_failed", "missing_ohlc", "missing_session", "bad_bar", "source_mismatch"
+]
+
+_OHLC = ("open", "high", "low", "close", "adj_close")
+#: 与 ``prices_daily.close`` 的列精度一致
+#: （numeric(14,4)，``pipeline/store.py`` 的 ``_PRICE_SCALE``）。
+_PRICE_SCALE = 4
+
+
+@dataclass(frozen=True)
+class WindowResult:
+    status: WindowStatus
+    #: 通过检查时是窗口本身（按日期升序、最后一行是 D）；否则为 ``None``。
+    frame: pd.DataFrame | None
+    #: D 日的原始收盘价（写进 ``close_used``，供不变式事后核对）。
+    close_used: float | None
+    detail: str = ""
+
+
+def anchor_date(final_dates: list[date], preliminary_dates: list[date]) -> date | None:
+    """§2.4 规则 1：计算日 D = ``prices_daily`` 里**没有任何临时行**的最新日期。
+
+    ``final_dates`` 是至少有一行定稿价格的日期，``preliminary_dates`` 是至少有一行临时价格的日期。
+    某一天只要还有一只是临时价，那一天就不算；D 停在之前最近的一个全员定稿日。
+    """
+    prelim = set(preliminary_dates)
+    candidates = [d for d in final_dates if d not in prelim]
+    return max(candidates) if candidates else None
+
+
+#: 同一行 H / L 的上限（§2.4 规则 5）。大型科技股单日振幅超过 50% 的真实情形几乎不存在，
+#: 而一根坏的高点或低点很容易超过它。
+MAX_HL_RATIO = 1.5
+#: 复权后的 L* / H* 与前后两日复权收盘的比较倍数。
+MAX_EXTREME_FACTOR = 2.0
+
+
+def range_issues(g: pd.DataFrame) -> list[str]:
+    """``check_sanity`` 看不到的高低点问题（§2.4 规则 5）：O/H/L/C 为正；``H/L ≤ 1.5``；
+    复权 ``L*`` 不低于前后两日复权收盘较小者的一半，``H*`` 不高于较大者的两倍。"""
+    out: list[str] = []
+    o, h, low, c, a = (g[k].to_numpy(dtype=float) for k in _OHLC)
+    d = list(g["date"])
+    nonpos = ~((o > 0) & (h > 0) & (low > 0) & (c > 0))
+    if bool(nonpos.any()):
+        out.append(f"O/H/L/C 非正 {int(nonpos.sum())} 行，首个 {d[int(np.argmax(nonpos))]}")
+        return out
+    wide = h / low > MAX_HL_RATIO
+    if bool(wide.any()):
+        out.append(f"H/L > {MAX_HL_RATIO} 共 {int(wide.sum())} 行，首个 {d[int(np.argmax(wide))]}")
+    f = a / c
+    ls, hs = low * f, h * f
+    prev = np.concatenate([[a[0]], a[:-1]])
+    nxt = np.concatenate([a[1:], [a[-1]]])
+    lo_ref = np.minimum(prev, nxt)
+    hi_ref = np.maximum(prev, nxt)
+    bad_lo = ls < lo_ref / MAX_EXTREME_FACTOR
+    bad_hi = hs > hi_ref * MAX_EXTREME_FACTOR
+    if bool(bad_lo.any()):
+        out.append(f"低点离谱 {int(bad_lo.sum())} 行，首个 {d[int(np.argmax(bad_lo))]}")
+    if bool(bad_hi.any()):
+        out.append(f"高点离谱 {int(bad_hi.sum())} 行，首个 {d[int(np.argmax(bad_hi))]}")
+    return out
+
+
+def prepare_window(
+    raw: pd.DataFrame,
+    symbol: str,
+    *,
+    d: date,
+    sessions: list[date],
+    db_close: float | None,
+    close_rtol: float,
+    short_history: bool = False,
+) -> WindowResult:
+    """把一个标的的抓取结果变成模型的输入窗口，或者给出拒收的状态。
+
+    - ``raw``：``pipeline.fetch.yfinance_frame`` 的 tidy 输出（含全部标的）。
+    - ``sessions``：交易所日历上截至 D 的最近 N 个交易日（升序，最后一个是 D）。
+    - ``db_close``：``prices_daily`` 里这只在 D 日的原始 ``close``；没有这一行则为 ``None``。
+    - ``short_history``：这只是否登记在 ``config/distribution.yaml`` 的 ``short_history`` 里
+      （§2.4 规则 4）。
+    """
+    g = raw[raw["symbol"] == symbol]
+    if g.empty:
+        return WindowResult("fetch_failed", None, None, "批量请求里没有这只")
+    g = g.sort_values("date")
+    # 规则 2：晚于 D 的行（交易时段里正在成形的当天 bar）一律丢掉。
+    g = g[g["date"] <= d]
+    first = sessions[0]
+    g = g[g["date"] >= first].reset_index(drop=True)
+
+    # 规则 6：任一价格列为空。
+    if g.empty or bool(g[list(_OHLC)].isna().any().any()):
+        return WindowResult("missing_ohlc", None, None, "窗口内有空的 O/H/L/C/AdjClose")
+
+    # 规则 2 + 4：最后一根必须是 D；日期集合必须与交易日历完全相等（不缺、不多、不重复）。
+    got = list(g["date"])
+    if got[-1] != d:
+        return WindowResult("missing_session", None, None, f"窗口最后一根是 {got[-1]}，不是 {d}")
+    if len(set(got)) != len(got):
+        return WindowResult("missing_session", None, None, "窗口内有重复日期")
+    if got != list(sessions):
+        is_suffix = got == list(sessions[-len(got) :])
+        if not (is_suffix and short_history):
+            missing = sorted(set(sessions) - set(got))
+            extra = sorted(set(got) - set(sessions))
+            return WindowResult(
+                "missing_session",
+                None,
+                None,
+                f"与交易日历不一致：缺 {len(missing)} 天（首个 {missing[:1]}），"
+                f"多 {len(extra)} 天（首个 {extra[:1]}）",
+            )
+
+    # 规则 5：整窗都过脏数据检查。两层：价格管道的 check_sanity，加本模块的区间检查
+    # （check_sanity 拦不住一根坏的 L = 0.01：L ≤ O、L ≤ C 都成立，跳变只看收盘价）。
+    issues = [str(i) for i in check_sanity(g)] + range_issues(g)
+    if issues:
+        return WindowResult("bad_bar", None, None, "；".join(issues))
+
+    # 规则 3：D 日的收盘价必须与页面上那个定稿收盘价对得上。
+    # prices_daily.close 是 numeric(14,4)：先按同样的精度取整再比，否则低价股的末位取整
+    # 本身就超过 1e-6 的相对容差。
+    close_d = round(float(g["close"].iloc[-1]), _PRICE_SCALE)
+    if db_close is None or not np.isclose(close_d, db_close, rtol=close_rtol, atol=0.0):
+        return WindowResult(
+            "source_mismatch",
+            None,
+            close_d,
+            f"D 日收盘 抓到 {close_d} 库里 {db_close}",
+        )
+    return WindowResult("ok", g[list(_OHLC)].reset_index(drop=True), close_d)

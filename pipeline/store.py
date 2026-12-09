@@ -605,3 +605,73 @@ def _factor_moved(new: dict[str, Any], old: dict[str, Any]) -> bool:
     # 因子是两个 4 位小数的商，所以它的可分辨精度比 4 位小数粗。
     # 用相对容差，否则低价股（除数小）会被放大成误报。
     return bool(abs((na / nc) - (oa / oc)) > _FACTOR_EPS)
+
+
+# ---------------------------------------------------------------------------
+# 收益分布（docs/add-return-distribution.md §8，M18）
+# ---------------------------------------------------------------------------
+DISTRIBUTION_WRITE_COLUMNS = (
+    "symbol",
+    "date",
+    "horizon",
+    "q025",
+    "q05",
+    "q10",
+    "q25",
+    "q50",
+    "q75",
+    "q90",
+    "q95",
+    "q975",
+    "sigma",
+    "p_touch_up5",
+    "p_touch_up10",
+    "p_touch_dn5",
+    "p_touch_dn10",
+    "close_used",
+    "spec_hash",
+    "status",
+)
+
+
+def price_date_flags(conn: psycopg.Connection[Any], since: date) -> list[tuple[date, bool]]:
+    """``since`` 以来每个价格日期是否还有临时行（§2.4 规则 1）：
+    ``[(date, any_preliminary), …]``。"""
+    with conn.cursor() as cur:
+        cur.execute(
+            "select date, bool_or(preliminary) from prices_daily where date >= %s "
+            "group by date order by date",
+            (since,),
+        )
+        return [(r[0], bool(r[1])) for r in cur.fetchall()]
+
+
+def closes_on(conn: psycopg.Connection[Any], day: date) -> dict[str, float | None]:
+    """``prices_daily`` 在 ``day`` 的原始 ``close``（§2.4 规则 3）。Stooq 行的 close 是 NULL。"""
+    with conn.cursor() as cur:
+        cur.execute("select symbol, close from prices_daily where date = %s", (day,))
+        return {str(r[0]): (None if r[1] is None else float(r[1])) for r in cur.fetchall()}
+
+
+def distribution_statuses_for(
+    conn: psycopg.Connection[Any], day: date, spec_hash: str
+) -> dict[str, int]:
+    """``day`` 已经写好的、``spec_hash`` 相同的分布行，按状态计数（§2.2 幂等只认终态）。"""
+    with conn.cursor() as cur:
+        cur.execute(
+            "select status, count(*) from distribution_daily where date = %s and spec_hash = %s "
+            "group by status",
+            (day, spec_hash),
+        )
+        return {str(r[0]): int(r[1]) for r in cur.fetchall()}
+
+
+def upsert_distribution(conn: psycopg.Connection[Any], rows: Sequence[dict[str, Any]]) -> int:
+    """``distribution_daily``：冲突目标 ``(symbol, date, horizon)``，调用方放进**一个**事务。
+
+    每一跑都写 D 日的**全部**「标的 × 30 期限」行（非 ok 的标的也写，分位数为 NULL），
+    所以 upsert 就能整日覆盖、不会留下旧行，写入角色不需要 DELETE 权限（同 prices_daily）。
+    """
+    return _upsert(
+        conn, "distribution_daily", DISTRIBUTION_WRITE_COLUMNS, ("symbol", "date", "horizon"), rows
+    )

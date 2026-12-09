@@ -1,0 +1,172 @@
+"""``pipeline/run_distribution.py``：用假连接与假抓取跑整条流程（不连网、不连库）。"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import date
+from typing import Any
+
+import pandas as pd
+
+from pipeline import run_distribution as R
+from pipeline.distribution.config import load_distribution_config
+from pipeline.distribution.model import HORIZONS
+from pipeline.tests.test_distribution_checks import _raw, _sessions
+
+#: 测试里传假连接、假抓取、假预算；用 Any 绕开 mypy 对这些替身的类型检查。
+_run: Any = R.run_distribution
+
+
+class _Budget:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def request(self, fn: Any, *, what: str) -> Any:
+        del what
+        self.calls += 1
+        return fn()
+
+
+class _Calendar:
+    def __init__(self, sessions: list[date]) -> None:
+        self.sessions = sessions
+
+
+def _patch(
+    monkeypatch: Any,
+    *,
+    flags: list[tuple[date, bool]],
+    closes: Mapping[str, float | None],
+    done: dict[str, int],
+    sessions: list[date],
+) -> list[list[dict[str, Any]]]:
+    written: list[list[dict[str, Any]]] = []
+    monkeypatch.setattr(R, "price_date_flags", lambda conn, since: flags)
+    monkeypatch.setattr(R, "closes_on", lambda conn, d: closes)
+    monkeypatch.setattr(R, "distribution_statuses_for", lambda conn, d, h: done)
+    monkeypatch.setattr(R, "sessions_until", lambda cal, d, n: sessions[-n:])
+
+    def upsert(conn: Any, rows: list[dict[str, Any]]) -> int:
+        written.append(rows)
+        return len(rows)
+
+    monkeypatch.setattr(R, "upsert_distribution", upsert)
+
+    class _Tx:
+        def __enter__(self) -> None:
+            return None
+
+        def __exit__(self, *a: object) -> None:
+            return None
+
+    monkeypatch.setattr(R, "data_transaction", lambda conn: _Tx())
+    return written
+
+
+def _cfg(n: int) -> Any:
+    cfg = load_distribution_config()
+    return cfg.model_copy(update={"lookback_bars": n})
+
+
+def test_full_run_writes_all_rows(monkeypatch: Any) -> None:
+    s = _sessions(1400)
+    raw = pd.concat([_raw(s, "AAA", 1), _raw(s, "BBB", 2)], ignore_index=True)
+    d = s[-1]
+    closes = {
+        sym: round(float(raw[(raw.symbol == sym) & (raw.date == d)]["close"].iloc[0]), 4)
+        for sym in ("AAA", "BBB")
+    }
+    written = _patch(monkeypatch, flags=[(d, False)], closes=closes, done={}, sessions=s)
+    bud = _Budget()
+    rep = _run(
+        None,
+        _cfg(1400),
+        ["AAA", "BBB"],
+        today=d,
+        calendar=None,
+        fetch=lambda syms, a, b: raw,
+        budget=bud,
+    )
+    assert bud.calls == 1  # 一次批量请求
+    assert rep.exit_code == 0 and rep.statuses == {"AAA": "ok", "BBB": "ok"}
+    rows = written[0]
+    assert len(rows) == 2 * len(HORIZONS)
+    assert all(r["status"] == "ok" and r["date"] == d for r in rows)
+    r10 = next(r for r in rows if r["symbol"] == "AAA" and r["horizon"] == 10)
+    assert r10["q025"] < r10["q50"] < r10["q975"] and r10["close_used"] == closes["AAA"]
+
+
+def test_failed_symbol_writes_null_rows_and_exits_nonzero(monkeypatch: Any) -> None:
+    s = _sessions(1400)
+    raw = _raw(s, "AAA", 1)
+    d = s[-1]
+    written = _patch(monkeypatch, flags=[(d, False)], closes={"AAA": 1.0}, done={}, sessions=s)
+    rep = _run(
+        None,
+        _cfg(1400),
+        ["AAA", "BBB"],
+        today=d,
+        calendar=None,
+        fetch=lambda syms, a, b: raw,
+        budget=_Budget(),
+    )
+    assert rep.statuses == {"AAA": "source_mismatch", "BBB": "fetch_failed"}
+    assert rep.exit_code == 1
+    assert all(r["q50"] is None and r["sigma"] is None for r in written[0])
+
+
+def test_idempotent_only_on_terminal_statuses(monkeypatch: Any) -> None:
+    s = _sessions(1400)
+    d = s[-1]
+    n = 2 * len(HORIZONS)
+    _patch(monkeypatch, flags=[(d, False)], closes={}, done={"ok": n}, sessions=s)
+    rep = _run(
+        None,
+        _cfg(1400),
+        ["AAA", "BBB"],
+        today=d,
+        calendar=None,
+        fetch=lambda *a: (_ for _ in ()).throw(AssertionError("不该抓取")),
+        budget=_Budget(),
+    )
+    assert rep.skipped and rep.exit_code == 0
+
+    # 有可重试状态：整日重算，不跳过。
+    raw = pd.concat([_raw(s, "AAA", 1), _raw(s, "BBB", 2)], ignore_index=True)
+    closes = {
+        sym: round(float(raw[(raw.symbol == sym) & (raw.date == d)]["close"].iloc[0]), 4)
+        for sym in ("AAA", "BBB")
+    }
+    written = _patch(
+        monkeypatch,
+        flags=[(d, False)],
+        closes=closes,
+        done={"ok": len(HORIZONS), "fetch_failed": len(HORIZONS)},
+        sessions=s,
+    )
+    rep = _run(
+        None,
+        _cfg(1400),
+        ["AAA", "BBB"],
+        today=d,
+        calendar=None,
+        fetch=lambda syms, a, b: raw,
+        budget=_Budget(),
+    )
+    assert not rep.skipped and written
+
+
+def test_no_final_day(monkeypatch: Any) -> None:
+    s = _sessions(1400)
+    d = s[-1]
+    _patch(monkeypatch, flags=[(d, True)], closes={}, done={}, sessions=s)
+    rep = _run(
+        None,
+        _cfg(1400),
+        ["AAA"],
+        today=d,
+        calendar=None,
+        fetch=lambda *a: None,
+        budget=_Budget(),
+    )
+    assert rep.skipped and rep.exit_code == 0

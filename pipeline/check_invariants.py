@@ -13,14 +13,31 @@ from __future__ import annotations
 
 import os
 import sys
+from pathlib import Path
 from typing import Any
 
-from pipeline.invariants import run_invariants
+from pipeline.invariants import INVARIANTS_SQL, run_invariants
 
-__all__ = ["main"]
+__all__ = ["FILES", "main"]
+
+#: ``--file distribution`` 跑收益分布的不变式（docs/add-return-distribution.md §8）。
+#: 它们在迁移 0005 执行前会因为表不存在而失败，所以不进 keepalive 跑的 invariants.sql，
+#: 由 distribution workflow 单独跑。
+FILES: dict[str, Path] = {
+    "main": INVARIANTS_SQL,
+    "distribution": INVARIANTS_SQL.with_name("invariants_distribution.sql"),
+}
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    name = "main"
+    if args[:1] == ["--file"] and len(args) == 2 and args[1] in FILES:
+        name = args[1]
+    elif args:
+        sys.stderr.write(f"用法：python -m pipeline.check_invariants [--file {'|'.join(FILES)}]\n")
+        return 2
+    path = FILES[name]
     dsn = os.environ.get("MARKME_DB_URL")
     if not dsn:
         sys.stderr.write("缺少 MARKME_DB_URL\n")
@@ -37,9 +54,9 @@ def main() -> int:
                 return [dict(zip(cols, r, strict=True)) for r in cur.fetchall()]
 
         who = execute("select current_user as u")[0]["u"]
-        violations = run_invariants(execute)
+        violations = run_invariants(execute, path)
 
-    sys.stdout.write(f"以 {who} 身份跑了 invariants.sql\n")
+    sys.stdout.write(f"以 {who} 身份跑了 {path.name}\n")
     if not violations:
         sys.stdout.write("ALL PASS\n")
         return 0
