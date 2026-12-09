@@ -3,13 +3,20 @@
  *
  * 全部是 Server Component，**零新增客户端 JS**（§7）：`<title>`、`<details>`、`<pattern>` 都是原生能力。
  */
+import type { CSSProperties } from "react";
 import type { SkillPoint } from "@/lib/config";
 import {
+  CARD,
   COLORS,
   TABLE_HORIZON,
+  type AxisSet,
+  type Band,
   bandLowers,
   cardState,
   cellNum,
+  bandParts,
+  tickTexts,
+  xTicks,
   fanSvg,
   pctFromLog,
   quantilesAt,
@@ -26,13 +33,40 @@ const DOT_PATTERN = "dist-dots";
  * 全页共用的 `<pattern>`（§7）：独立的 0×0、`position:absolute`、`aria-hidden`、**不是** `display:none`
  * 的 `<svg><defs>` —— `display:none` 的 SVG 里的 pattern 在部分浏览器里引用不到。
  */
-export function DistributionDefs() {
+export function DistributionDefs({ axes = null, lowers = [] }: { axes?: AxisSet; lowers?: number[] } = {}) {
   return (
     <svg width="0" height="0" aria-hidden="true" style={{ position: "absolute" }} focusable="false">
       <defs>
         <pattern id={DOT_PATTERN} width="3" height="3" patternUnits="userSpaceOnUse">
           <rect x="0" y="0" width="1" height="1" fill={COLORS.ink950} />
         </pattern>
+        {/* M21（§0.5 #5）：放大后的绘图组裁到绘图区 */}
+        <clipPath id="dist-clip" clipPathUnits="userSpaceOnUse">
+          <rect x={CARD.left} y={CARD.top} width={CARD.plotW} height={CARD.plotH} />
+        </clipPath>
+        {/* M21（§0.5 #6）：三套纵轴刻度与 x 轴刻度全池相同，每张图用 <use> 引用 */}
+        {/* 分隔线与优势色带（池级，每张图相同）：内容由服务端从数字生成，与 fanSvg 的旧写法同一个函数 */}
+        {axes ? <symbol id="dist-band" overflow="visible" dangerouslySetInnerHTML={{ __html: bandParts(lowers).join("") }} /> : null}
+        {axes ? (
+          <symbol id="dist-xt" overflow="visible">
+            {xTicks().map((xt) => (
+              <text key={xt.h} className="dt" x={xt.x} y={CARD.tickY} textAnchor={xt.anchor}>
+                {xt.h}
+              </text>
+            ))}
+          </symbol>
+        ) : null}
+        {axes
+          ? ([95, 80, 50] as const).map((b) => (
+              <symbol key={b} id={`dist-tk${b}`} overflow="visible">
+                {tickTexts(axes[b]).map((tk) => (
+                  <text key={tk.label} className="dt" x={CARD.left - 3} y={tk.y} textAnchor="end">
+                    {tk.label}
+                  </text>
+                ))}
+              </symbol>
+            ))
+          : null}
       </defs>
     </svg>
   );
@@ -100,6 +134,7 @@ function Card({
   poolMissing,
   M,
   lowers,
+  axes,
 }: {
   symbol: string;
   row: DistRow | undefined;
@@ -107,6 +142,7 @@ function Card({
   poolMissing: boolean;
   M: number | null;
   lowers: number[];
+  axes: AxisSet;
 }) {
   const st = cardState(row, poolMissing);
   const q10 = st.kind === "ok" && st.upTo >= TABLE_HORIZON && row ? quantilesAt(row, TABLE_HORIZON) : null;
@@ -130,7 +166,7 @@ function Card({
       <div className="mt-1" style={{ outline: `1px solid ${COLORS.ink700}` }}>
         {st.kind === "ok" && row && M !== null ? (
           // 一个字符串而不是 JSX 元素树：见 `fanSvg` 的说明（§7 体积）。内容全部由服务端从数字生成并转义。
-          <div dangerouslySetInnerHTML={{ __html: fanSvg(row, st.upTo, M, lowers, summary(row, st.upTo)) }} />
+          <div dangerouslySetInnerHTML={{ __html: fanSvg(row, st.upTo, M, lowers, summary(row, st.upTo), axes) }} />
         ) : (
           // 非理想态：HTML 盒子（SVG 文本不换行、会被裁，§7）
           <div className="flex h-[112px] w-[136px] items-center p-2 text-xs leading-4 text-zinc-400">
@@ -150,16 +186,18 @@ export type ArrayItem = { symbol: string; row: DistRow | undefined; top3: boolea
 
 export function DistributionArray({
   items,
-  M,
-  Msym,
+  axes,
+  Msyms,
   skill,
   orderLabel,
   staleD,
   note,
 }: {
   items: ArrayItem[];
-  M: number | null;
-  Msym: string | null;
+  /** 三个量程（最外层 95% / 80% / 50%，§0.5 #5）；没有可画的行时为 null。 */
+  axes: AxisSet;
+  /** 各量程「由 X 决定」的标的。 */
+  Msyms: Record<Band, string | null>;
   skill: SkillPoint[];
   orderLabel: string;
   /** 页面「数据截至」比分布日 D 新时，D 的日期（§5.5）；否则 null。 */
@@ -169,27 +207,33 @@ export function DistributionArray({
 }) {
   // 与构建期核验同一个函数（缺任何一个期限就抛 —— 而构建期核验已经保证了它不缺）。
   const lowers = bandLowers(skill);
+  const M = axes ? axes[95] : null;
+  // 放大比例（§0.5 #5）：全池一个值，挂成 CSS 变量。
+  const vars = axes ? ({ "--k80": String(axes[95] / axes[80]), "--k50": String(axes[95] / axes[50]) } as CSSProperties) : undefined;
   return (
-    <section className="mt-8" aria-labelledby="dist">
-      <DistributionDefs />
+    <section className="dist-arr mt-8" aria-labelledby="dist" style={vars}>
+      <DistributionDefs axes={axes} lowers={lowers} />
       <h2 id="dist" className="text-sm font-medium text-zinc-200">
         未来 1–30 个交易日的收益分布
       </h2>
       <div className="mt-1 space-y-0.5 text-xs text-zinc-400">
         <p>
           顺序同上表（{orderLabel}）
-          {M !== null ? (
+          {axes ? (
             <>
               {" · "}
-              <span className="num">
-                纵轴 {symLabel(M)}
-              </span>
-              {Msym ? `（由 ${Msym} 决定）` : null}
+              {/* 三份，按显示中的最外层只显示一份（§0.5 #6） */}
+              {([95, 80, 50] as const).map((b) => (
+                <span key={b} className={`ax${b}`}>
+                  <span className="num">纵轴 {symLabel(axes[b])}</span>
+                  {Msyms[b] ? `（由 ${Msyms[b]} 决定）` : null}
+                </span>
+              ))}
             </>
           ) : null}
           {staleD ? ` · 以下为 ${staleD} 收盘的分布` : null}
         </p>
-        <p>三层由内到外是 50% / 80% / 95% 区间；标题是 80% 区间</p>
+        <p>区间由内到外是 50% / 80% / 95%（可在下方选择显示哪几层）；标题是 80% 区间</p>
         <p>{note}</p>
         <p>
           底部色带：相对历史分布的优势，按置信区间下限着色，越亮越大（开发期 2012–2018，开盘锚定版本，1–2
@@ -197,13 +241,32 @@ export function DistributionArray({
         </p>
         <p>外缘虚线：未验证（见方法论）；标题旁的 ★ 同上表，表示今日三强（20 日动量），与分布无关</p>
       </div>
+      {axes ? <BandToggles /> : null}
       <div className="mt-3 grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fill, 136px)" }}>
         {items.map((it) => (
-          <Card key={it.symbol} {...it} M={M} lowers={lowers} />
+          <Card key={it.symbol} {...it} M={M} lowers={lowers} axes={axes} />
         ))}
       </div>
       <DetailsTables items={items} skill={skill} note={note} />
     </section>
+  );
+}
+
+/**
+ * 分层开关（§0.5 #1、#2）：原生复选框，默认全勾，状态由浏览器报给读屏；切换由 globals.css 的 `:has()` 规则完成，
+ * 零客户端 JS、不发请求、不进 URL。
+ */
+function BandToggles() {
+  return (
+    <fieldset className="dist-bt mt-2 flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+      <legend className="float-left mr-1 text-zinc-400">显示</legend>
+      {([50, 80, 95] as const).map((b) => (
+        <label key={b} className="num inline-flex min-h-6 cursor-pointer items-center gap-1 text-zinc-200">
+          <input type="checkbox" id={`bt${b}`} className="bt accent-zinc-300" defaultChecked />
+          {b}% 区间
+        </label>
+      ))}
+    </fieldset>
   );
 }
 

@@ -19,11 +19,13 @@ import {
   okPrefix,
   quantilesAt,
   driftNote,
-  reach,
+  BAND_KEYS,
+  axisSet,
+  reachOf,
+  type Band,
   rulerHalfWidth,
   symLabel,
   width80,
-  yRange,
   type DistRow,
 } from "@/lib/distribution";
 import { loadDistribution } from "@/lib/distributionData";
@@ -250,7 +252,8 @@ export default async function Dashboard({
               .filter((r) => r.metrics !== null)
               .map((r) => distBySymbol.get(r.symbol))
               .filter((r): r is DistRow => r !== undefined && cardState(r, false).kind === "ok");
-            const M = yRange(shown);
+            // 三个量程（§0.5 #5）：最外层是 95% / 80% / 50% 时各一个，CSS 按勾选切换。
+            const axes = axisSet(shown);
             const d = dist.rows[0]?.date ?? null;
             const orderCol = poolColumns(extraColumns, distColumn ? { subline: "", titleExtra: "" } : null).find(
               (c) => c.id === sort.key,
@@ -263,8 +266,8 @@ export default async function Dashboard({
                   top3: r.rank?.in_top_n === true,
                   poolMissing: r.metrics === null,
                 }))}
-                M={M}
-                Msym={widestSymbol(shown)}
+                axes={axes}
+                Msyms={{ 95: widestSymbol(shown, 95), 80: widestSymbol(shown, 80), 50: widestSymbol(shown, 50) }}
                 skill={evidence.blocks.skill.by_horizon}
                 orderLabel={`按${orderCol?.label ?? "代码"}${sort.dir === "asc" ? "升序" : "降序"}`}
                 staleD={d !== null && d !== asOf ? d : null}
@@ -337,14 +340,16 @@ function shownSpecHashes(distRows: DistRow[], rows: Row[]): string[] {
 }
 
 /** 决定纵轴量程的那只（§5.2「由 MU 决定」）。 */
-function widestSymbol(rows: DistRow[]): string | null {
+function widestSymbol(rows: DistRow[], outer: Band): string | null {
+  // 与 yRange 同一层（§0.5 #5）。
+  const [lo, hi] = BAND_KEYS[outer];
   let best: string | null = null;
   let m = -1;
   for (const r of rows) {
     for (let h = 1; h <= okPrefix(r); h++) {
       const q = quantilesAt(r, h);
       if (!q) continue;
-      const v = reach(q);
+      const v = reachOf(q, lo, hi);
       if (v > m) {
         m = v;
         best = r.symbol;
