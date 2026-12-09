@@ -206,3 +206,50 @@ def test_fixture_input_passes_range_checks() -> None:
     f = (g["adj_close"] / g["close"]).to_numpy()
     assert (f[1:] < f[:-1]).sum() > 100  # 夹具里确实有微降，这条测试才有意义
     assert C.range_issues(g) == []
+
+
+def test_flat_last_bar_rejected() -> None:
+    """D 日一根 O=H=L=C 的占位 bar：v 被钳到下限，区间被悄悄压窄 —— 必须拒收。"""
+    s = _sessions(60)
+    raw = _raw(s)
+    i = len(raw) - 1
+    c = float(raw["close"].iloc[i - 1])
+    f = float(raw["adj_close"].iloc[i]) / float(raw["close"].iloc[i])
+    raw.loc[i, ["open", "high", "low", "close"]] = c
+    raw.loc[i, "adj_close"] = c * f
+    r = _call(raw, s)
+    assert r.status == "bad_bar" and "平盘" in r.detail
+
+
+def test_flat_bar_older_than_recent_window_is_accepted() -> None:
+    s = _sessions(60)
+    raw = _raw(s)
+    i = len(raw) - 1 - C.RECENT_FLAT_BARS  # 刚好在最近 23 根之外
+    c = float(raw["close"].iloc[i])
+    raw.loc[i, ["open", "high", "low"]] = c
+    assert _call(raw, s).status == "ok"
+
+
+def test_d_day_ohl_reconciled() -> None:
+    s = _sessions(60)
+    raw = _raw(s)
+    d = s[-1]
+    last = raw[raw["date"] == d].iloc[0]
+    db_close = round(float(last["close"]), 4)
+    o, h, lo = (round(float(last[k]), 4) for k in ("open", "high", "low"))
+    good: tuple[float | None, float | None, float | None] = (o, h, lo)
+    ok = C.prepare_window(
+        raw, "AAA", d=d, sessions=s, db_close=db_close, close_rtol=1e-6, db_ohl=good
+    )
+    assert ok.status == "ok"
+    bad: tuple[float | None, float | None, float | None] = (o, h * 1.01, lo)
+    r = C.prepare_window(
+        raw, "AAA", d=d, sessions=s, db_close=db_close, close_rtol=1e-6, db_ohl=bad
+    )
+    assert r.status == "source_mismatch" and "high" in r.detail
+    # 库里为空的分量（Stooq 行）不比。
+    none_ohl = (None, None, None)
+    r2 = C.prepare_window(
+        raw, "AAA", d=d, sessions=s, db_close=db_close, close_rtol=1e-6, db_ohl=none_ohl
+    )
+    assert r2.status == "ok"

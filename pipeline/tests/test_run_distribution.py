@@ -37,13 +37,14 @@ def _patch(
     *,
     flags: list[tuple[date, bool]],
     closes: Mapping[str, float | None],
-    done: dict[str, int],
+    done: set[str],
     sessions: list[date],
 ) -> list[list[dict[str, Any]]]:
     written: list[list[dict[str, Any]]] = []
     monkeypatch.setattr(R, "price_date_flags", lambda conn, since: flags)
     monkeypatch.setattr(R, "closes_on", lambda conn, d: closes)
-    monkeypatch.setattr(R, "distribution_statuses_for", lambda conn, d, h, syms: done)
+    monkeypatch.setattr(R, "terminal_symbols_for", lambda conn, d, h, syms: done)
+    monkeypatch.setattr(R, "ohl_on", lambda conn, d: {})
     monkeypatch.setattr(R, "sessions_until", lambda cal, d, n: sessions[-n:])
 
     def upsert(conn: Any, rows: list[dict[str, Any]]) -> int:
@@ -63,6 +64,11 @@ def _patch(
     return written
 
 
+def _only_bbb(syms: list[str], raw: pd.DataFrame) -> pd.DataFrame:
+    assert syms == ["BBB"], syms
+    return raw
+
+
 def _cfg(n: int) -> Any:
     cfg = load_distribution_config()
     return cfg.model_copy(update={"lookback_bars": n})
@@ -76,7 +82,7 @@ def test_full_run_writes_all_rows(monkeypatch: Any) -> None:
         sym: round(float(raw[(raw.symbol == sym) & (raw.date == d)]["close"].iloc[0]), 4)
         for sym in ("AAA", "BBB")
     }
-    written = _patch(monkeypatch, flags=[(d, False)], closes=closes, done={}, sessions=s)
+    written = _patch(monkeypatch, flags=[(d, False)], closes=closes, done=set(), sessions=s)
     bud = _Budget()
     rep = _run(
         None,
@@ -100,7 +106,7 @@ def test_failed_symbol_writes_null_rows_and_exits_nonzero(monkeypatch: Any) -> N
     s = _sessions(1400)
     raw = _raw(s, "AAA", 1)
     d = s[-1]
-    written = _patch(monkeypatch, flags=[(d, False)], closes={"AAA": 1.0}, done={}, sessions=s)
+    written = _patch(monkeypatch, flags=[(d, False)], closes={"AAA": 1.0}, done=set(), sessions=s)
     rep = _run(
         None,
         _cfg(1400),
@@ -118,8 +124,7 @@ def test_failed_symbol_writes_null_rows_and_exits_nonzero(monkeypatch: Any) -> N
 def test_idempotent_only_on_terminal_statuses(monkeypatch: Any) -> None:
     s = _sessions(1400)
     d = s[-1]
-    n = 2 * len(HORIZONS)
-    _patch(monkeypatch, flags=[(d, False)], closes={}, done={"ok": n}, sessions=s)
+    _patch(monkeypatch, flags=[(d, False)], closes={}, done={"AAA", "BBB"}, sessions=s)
     rep = _run(
         None,
         _cfg(1400),
@@ -141,7 +146,7 @@ def test_idempotent_only_on_terminal_statuses(monkeypatch: Any) -> None:
         monkeypatch,
         flags=[(d, False)],
         closes=closes,
-        done={"ok": len(HORIZONS), "fetch_failed": len(HORIZONS)},
+        done={"AAA"},
         sessions=s,
     )
     rep = _run(
@@ -150,16 +155,18 @@ def test_idempotent_only_on_terminal_statuses(monkeypatch: Any) -> None:
         ["AAA", "BBB"],
         today=d,
         calendar=None,
-        fetch=lambda syms, a, b: raw,
+        fetch=lambda syms, a, b: _only_bbb(syms, raw),
         budget=_Budget(),
     )
-    assert not rep.skipped and written
+    # 只重算非终态的 BBB；AAA 的终态行不动。
+    assert not rep.skipped and set(rep.statuses) == {"BBB"}
+    assert {r["symbol"] for r in written[0]} == {"BBB"}
 
 
 def test_no_final_day(monkeypatch: Any) -> None:
     s = _sessions(1400)
     d = s[-1]
-    _patch(monkeypatch, flags=[(d, True)], closes={}, done={}, sessions=s)
+    _patch(monkeypatch, flags=[(d, True)], closes={}, done=set(), sessions=s)
     rep = _run(
         None,
         _cfg(1400),
@@ -193,3 +200,30 @@ def test_any_nonfinite_horizon_fails_all_30(monkeypatch: Any) -> None:
     assert status == "fit_failed"
     assert len(rows) == 30
     assert all(r["status"] == "fit_failed" and r["q50"] is None for r in rows)
+
+
+def test_revalidate_failure_exits_nonzero(monkeypatch: Any) -> None:
+    s = _sessions(1400)
+    raw = _raw(s, "AAA", 1)
+    d = s[-1]
+    closes = {"AAA": round(float(raw[raw.date == d]["close"].iloc[0]), 4)}
+    written = _patch(monkeypatch, flags=[(d, False)], closes=closes, done=set(), sessions=s)
+    calls: list[int] = []
+
+    def reval() -> str | None:
+        calls.append(len(written))  # 必须在写库之后
+        return "重验证返回 307"
+
+    rep = _run(
+        None,
+        _cfg(1400),
+        ["AAA"],
+        today=d,
+        calendar=None,
+        fetch=lambda syms, a, b: raw,
+        budget=_Budget(),
+        revalidate=reval,
+    )
+    assert calls == [1]
+    assert rep.statuses == {"AAA": "ok"} and rep.exit_code == 1
+    assert "307" in rep.describe()

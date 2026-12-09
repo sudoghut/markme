@@ -73,4 +73,5 @@ def test_view_hardcodes_table_horizon() -> None:
         / "0005_return_distribution.sql"
     ).read_text(encoding="utf-8")
     h = load_distribution_config().table_horizon
-    assert f"filter (where dd.horizon = {h}) as q50_{h}" in sql
+    assert f"filter (where dd.horizon = {h}) as p_touch_up5_{h}" in sql
+    assert "q50_" not in sql

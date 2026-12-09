@@ -653,18 +653,33 @@ def closes_on(conn: psycopg.Connection[Any], day: date) -> dict[str, float | Non
         return {str(r[0]): (None if r[1] is None else float(r[1])) for r in cur.fetchall()}
 
 
-def distribution_statuses_for(
+def ohl_on(
+    conn: psycopg.Connection[Any], day: date
+) -> dict[str, tuple[float | None, float | None, float | None]]:
+    """``prices_daily`` 在 ``day`` 的原始 ``(open, high, low)``（§2.4 规则 6 的 D 日对账）。"""
+
+    def _f(v: Any) -> float | None:
+        return None if v is None else float(v)
+
+    with conn.cursor() as cur:
+        cur.execute("select symbol, open, high, low from prices_daily where date = %s", (day,))
+        return {str(r[0]): (_f(r[1]), _f(r[2]), _f(r[3])) for r in cur.fetchall()}
+
+
+def terminal_symbols_for(
     conn: psycopg.Connection[Any], day: date, spec_hash: str, symbols: Sequence[str]
-) -> dict[str, int]:
-    """``day`` 已经写好的、``spec_hash`` 相同的、属于 ``symbols``（启用标的）的分布行，按状态计数
-    （§2.2 幂等只认终态；停用标的的旧行不参与判定）。"""
+) -> set[str]:
+    """``symbols``（启用标的）里，``day`` 已经有齐 30 行、``spec_hash`` 相同且全部是终态的那些
+    （§2.2：只重算非终态的标的，终态的行不动；停用标的不参与判定）。"""
     with conn.cursor() as cur:
         cur.execute(
-            "select status, count(*) from distribution_daily "
-            "where date = %s and spec_hash = %s and symbol = any(%s) group by status",
+            "select symbol from distribution_daily "
+            "where date = %s and spec_hash = %s and symbol = any(%s) "
+            "group by symbol "
+            "having count(*) = 30 and bool_and(status in ('ok', 'insufficient_history'))",
             (day, spec_hash, list(symbols)),
         )
-        return {str(r[0]): int(r[1]) for r in cur.fetchall()}
+        return {str(r[0]) for r in cur.fetchall()}
 
 
 def upsert_distribution(conn: psycopg.Connection[Any], rows: Sequence[dict[str, Any]]) -> int:
