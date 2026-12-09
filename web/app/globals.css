@@ -177,11 +177,13 @@
    10 列在 max-w-6xl（1104px）里放得下。选择器特指度 (0,1,1) 高于 utility 的 px-3 (0,1,0)。 */
 .dense th, .dense td { padding-left: 0.375rem; padding-right: 0.375rem; }
 
-/* 收益分布列的数字（§4.2 M20，实测后采用两行形态）：一行四个数，固定列宽网格，整列 17 行上下对齐。
-   外侧 95% 取整 3.5ch、内侧 80% 一位小数 5.5ch（真减号与「+」比「0」宽）、列间 0.5ch；更长的数撑宽这一格，不截断。 */
+/* 收益分布列的数字（§4.2 M20，两行形态）：一行四个数，**固定列宽**网格，数字靠右，所以整列 17 行的右边缘
+   在任何字体下都上下对齐（不能用 max-content：每格是独立的网格，会按各自的数字宽度定列宽，行与行错开）。
+   外侧 95% 取整 3.5ch（「−28」「+38」），内侧 80% 一位小数 5.5ch（「−17.6」）：实测默认字体、微软雅黑、Arial 下
+   字迹间距 ≥ 4.7px、1152 宽不出横向滚动；更长的数（10 日几乎不会出现）向左溢出到列间空白，右边缘仍对齐。 */
 .dist-nums {
   display: grid;
-  grid-template-columns: minmax(3.5ch, max-content) minmax(5.5ch, max-content) minmax(5.5ch, max-content) minmax(3.5ch, max-content);
+  grid-template-columns: 3.5ch 5.5ch 5.5ch 3.5ch;
   column-gap: 0.5ch;
   justify-content: center;
   justify-items: end;
