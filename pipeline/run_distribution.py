@@ -242,8 +242,8 @@ def run_distribution(
             continue
         all_rows += rows
 
-    # 本跑没有任何标的产出终态（整批请求瞬时失败、供应商窗口全都止于 D−1 等）：不写任何行、非零退出，
-    # 视图停在上一个 D，而不是切到一个全灰的新 D（§8「写入」）。
+    # 本跑没有任何标的产出终态（整批请求瞬时失败、供应商窗口全都止于 D−1 等）：
+    # 不写任何行、非零退出，视图停在上一个 D，而不是切到一个全灰的新 D（§8「写入」）。
     if report.statuses and not any(st in _OK_STATUSES for st in report.statuses.values()):
         report.skipped_write = "本跑没有任何标的产出终态，不写行"
         return report
