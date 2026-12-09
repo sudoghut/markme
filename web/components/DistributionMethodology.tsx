@@ -38,7 +38,7 @@ function SkillChart() {
       <polyline points={line} fill="none" stroke={COLORS.zinc200} strokeWidth="1.5" />
       {[hi, 0].map((v) => (
         <text key={v} x={PAD.left - 4} y={y(v) + 3.5} textAnchor="end" fontSize="10" fill={COLORS.zinc400}>
-          {pct(v)}
+          {pct(v, 2)}
         </text>
       ))}
       {[1, 5, 10, 20, 30].map((h) => (
