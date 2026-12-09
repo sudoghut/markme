@@ -271,3 +271,5 @@ Review 闸门产出的 nice-to-have：**不阻塞当前里程碑，但也不该�
 - D 的收盘价若在 daily 定稿之后才变（或 daily 整窗换 Stooq 把 D 的 `close` 重写成 NULL），`prices_daily.close` 停在旧值直到下一个交易日的整窗重写，期间分布记 `source_mismatch` / 不变式 4 红（响亮；M17 第 13 轮）。
 - 分布时刻表缺一条排期测试：每种 DST 与 cron 迟到情形下，至少一跑落在 D 当晚 22:30 ET 之后、至少一跑落在 D+1 日 09:00 ET 之后（仿 `TestTheVendorDeadlineHasSomethingToLandOn`；M18 实现时补）。
 - 分布窗口检查拦不住恰好 2:1 或 3:2 的漏调拆股（Close 与 AdjClose 同时漏调、`f` 不变，跳变 `< ln 2`；阈值不能再紧，否则 NFLX 2022-04-20 的真实 −35% 会被误拒）。候选：与 `prices_daily.adj_close` 在重叠的约 400 根上核对比值恒定（M17 第 14 轮）。
+- 拆股生效日是 D+1 时，Yahoo 上午就按拆股调整了 D 的 `Close`，而 `prices_daily.close` 要等 D+1 晚间才重写：上午复核记 `source_mismatch`、不覆盖晚间的行（数据不错），workflow 从上午红到 D+1 算出（响亮的误报；候选：复核时遇到 `symbol_events` 里 D+1 的拆股就跳过收盘价对账）。
+- 交易所临时休市若 `pandas_market_calendars` 尚未收录，17 只全部记 `missing_session`（响亮；daily 的会话同步同样受影响，升级日历包即可）。
