@@ -37,8 +37,9 @@ from pipeline.store import (
     closes_on,
     connect,
     data_transaction,
-    distribution_statuses_for,
+    ohl_on,
     price_date_flags,
+    terminal_symbols_for,
     upsert_distribution,
 )
 from pipeline.throttle import RequestBudget
@@ -64,16 +65,20 @@ class DistributionReport:
     statuses: dict[str, str] = field(default_factory=dict)
     details: dict[str, str] = field(default_factory=dict)
     rows: int = 0
+    #: 写库后的按需重验证失败时的说明（非空 → 非零退出）。
+    revalidate_error: str | None = None
 
     @property
     def exit_code(self) -> int:
         bad = [s for s in self.statuses.values() if s not in _OK_STATUSES]
-        return 1 if bad else 0
+        return 1 if bad or self.revalidate_error else 0
 
     def describe(self) -> str:
         if self.skipped:
             return f"跳过：{self.skipped}"
         parts = [f"D={self.day}，写入 {self.rows} 行"]
+        if self.revalidate_error:
+            parts.append(f"重验证失败：{self.revalidate_error}")
         parts += [
             f"{s}: {st}" + (f"（{self.details[s]}）" if s in self.details else "")
             for s, st in sorted(self.statuses.items())
@@ -165,6 +170,7 @@ def run_distribution(
     calendar: Any,
     fetch: Callable[[list[str], date, date], pd.DataFrame],
     budget: RequestBudget | None = None,
+    revalidate: Callable[[], str | None] | None = None,
 ) -> DistributionReport:
     """跑一次。``fetch``、``calendar``、``today`` 可注入 —— 测试不连网、不看真实时钟。"""
     report = DistributionReport()
@@ -174,8 +180,9 @@ def run_distribution(
         report.skipped = "近 30 天没有全员定稿的价格日期"
         return report
     report.day = d
-    done = distribution_statuses_for(conn, d, cfg.spec_hash, symbols)
-    if sum(done.values()) == len(symbols) * len(HORIZONS) and set(done) <= _OK_STATUSES:
+    done = terminal_symbols_for(conn, d, cfg.spec_hash, symbols)
+    pending = [s for s in symbols if s not in done]
+    if not pending:
         report.skipped = f"{d} 的分布已经写过，且全部是终态（spec_hash 相同）"
         return report
 
@@ -185,11 +192,13 @@ def run_distribution(
         interval_seconds=cfg.request_interval_seconds,
         retry_max_attempts=cfg.retry_max_attempts,
     )
-    raw = bud.request(lambda: fetch(symbols, sessions[0], d), what="yfinance 日线（分布窗口）")
+    # 只抓、只重算非终态的标的：一次局部失败的重抓不能把早先 ok 的行改写成失败（§2.2）。
+    raw = bud.request(lambda: fetch(pending, sessions[0], d), what="yfinance 日线（分布窗口）")
     db = closes_on(conn, d)
+    db_ohl = ohl_on(conn, d)
 
     all_rows: list[dict[str, Any]] = []
-    for sym in symbols:
+    for sym in pending:
         w = prepare_window(
             raw,
             sym,
@@ -198,6 +207,7 @@ def run_distribution(
             db_close=db.get(sym),
             close_rtol=cfg.close_rtol,
             short_history=sym in cfg.short_history,
+            db_ohl=db_ohl.get(sym),
         )
         rows, final = rows_for_symbol(
             sym, d, w.status, window=w.frame, close_used=w.close_used, spec_hash=cfg.spec_hash
@@ -209,7 +219,18 @@ def run_distribution(
 
     with data_transaction(conn):
         report.rows = upsert_distribution(conn, all_rows)
+    # 事务提交之后才请前端重新生成（§8）：daily 那次重验证发生在本管道之前。
+    report.revalidate_error = (revalidate or _revalidate_site)()
     return report
+
+
+def _revalidate_site() -> str | None:
+    """复用价格管道的 ``revalidate_site``（非 200 记为失败）；成功或未配置时返回 ``None``。"""
+    from pipeline.run_daily import RunReport, revalidate_site
+
+    rr = RunReport(status="ok")
+    revalidate_site(rr)
+    return None if rr.status == "ok" else ("；".join(rr.messages) or str(rr.status))
 
 
 def main(argv: list[str] | None = None) -> int:

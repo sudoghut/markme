@@ -43,8 +43,12 @@ jobs:
 
       - name: 跑分布管道
         # secret 挂在 step 级（§8.3）。退出码：有标的处于可重试状态 → 非零，workflow 变红。
+        # 写库成功后按需重验证首页（§8）：与 daily 相同的三个值。
         env:
           MARKME_DB_URL: ${{ secrets.MARKME_DB_URL }}
+          SITE_URL: ${{ vars.SITE_URL }}
+          REVALIDATE_TOKEN: ${{ secrets.REVALIDATE_TOKEN }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
         run: uv run python -m pipeline.run_distribution
 
       - name: 分布不变式（连库跑，以 pipeline_writer 身份）

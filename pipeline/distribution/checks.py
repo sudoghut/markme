@@ -71,6 +71,8 @@ MAX_EXTREME_FACTOR = 2.0
 #: 相邻两行复权因子 f = AdjClose / Close 的最大变化
 #: （分红让更早的行乘上更小的因子，单次远小于 10%）。
 MAX_FACTOR_STEP = 0.10
+#: 平盘检查覆盖的最近根数：D 与喂给 x22 的前 22 根（§2.4 规则 6）。
+RECENT_FLAT_BARS = 23
 #: 复权收盘的最大日间跳变（与价格管道对原始收盘的阈值相同）。
 MAX_ADJ_JUMP = 0.50
 #: f 「下降」容差的底：供应商的复权价只稳定到 float32（create-project.md §3.0）。
@@ -132,12 +134,14 @@ def prepare_window(
     db_close: float | None,
     close_rtol: float,
     short_history: bool = False,
+    db_ohl: tuple[float | None, float | None, float | None] | None = None,
 ) -> WindowResult:
     """把一个标的的抓取结果变成模型的输入窗口，或者给出拒收的状态。
 
     - ``raw``：``pipeline.fetch.yfinance_frame`` 的 tidy 输出（含全部标的）。
     - ``sessions``：交易所日历上截至 D 的最近 N 个交易日（升序，最后一个是 D）。
     - ``db_close``：``prices_daily`` 里这只在 D 日的原始 ``close``；没有这一行则为 ``None``。
+    - ``db_ohl``：``prices_daily`` 里这只在 D 日的原始 ``(open, high, low)``；为空的分量不比。
     - ``short_history``：这只是否登记在 ``config/distribution.yaml`` 的 ``short_history`` 里
       （§2.4 规则 4）。
     """
@@ -176,6 +180,15 @@ def prepare_window(
     # 规则 5：整窗都过脏数据检查。两层：价格管道的 check_sanity，加本模块的区间检查
     # （check_sanity 拦不住一根坏的 L = 0.01：L ≤ O、L ≤ C 都成立，跳变只看收盘价）。
     issues = [str(i) for i in check_sanity(g)] + range_issues(g)
+    # 规则 6：最近 RECENT_FLAT_BARS 根（D 与喂给 x1/x5/x22 的前 22 根）不得有平盘 bar。
+    # 停牌或占位/陈旧末根给出 O=H=L=C，v 被钳到下限、区间被悄悄压窄约一半而仍是 ok。
+    tail = g.tail(RECENT_FLAT_BARS)
+    flat = tail["high"].to_numpy(dtype=float) <= tail["low"].to_numpy(dtype=float)
+    if bool(flat.any()):
+        first_flat = list(tail["date"])[int(np.argmax(flat))]
+        issues.append(
+            f"最近 {RECENT_FLAT_BARS} 根里有 {int(flat.sum())} 根平盘 bar，首个 {first_flat}"
+        )
     if issues:
         return WindowResult("bad_bar", None, None, "；".join(issues))
 
@@ -191,4 +204,14 @@ def prepare_window(
             close_d,
             f"D 日收盘 抓到 {close_d} 库里 {db_close}",
         )
+    # D 日的 O/H/L 同样对账（同一个容差）：规则 6 只看抓到的这一份，库里那份是第二个来源。
+    if db_ohl is not None:
+        for name, want in zip(("open", "high", "low"), db_ohl, strict=True):
+            if want is None:
+                continue
+            got_v = round(float(g[name].iloc[-1]), _PRICE_SCALE)
+            if abs(got_v - want) > 10.0**-_PRICE_SCALE + close_rtol * abs(want):
+                return WindowResult(
+                    "source_mismatch", None, close_d, f"D 日 {name} 抓到 {got_v} 库里 {want}"
+                )
     return WindowResult("ok", g[list(_OHLC)].reset_index(drop=True), close_d)
