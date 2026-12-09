@@ -173,6 +173,6 @@
 .dt { font-size: 10px; fill: theme(colors.zinc.400); font-variant-numeric: tabular-nums; }
 .de { fill: none; stroke-width: 1; stroke-dasharray: 3 2; }
 
-/* 全池表格多了分布列时（docs/add-return-distribution.md §4.2）把单元格左右内边距从 px-3 收到 px-2：
+/* 全池表格多了分布列时（docs/add-return-distribution.md §4.2）把单元格左右内边距从 12px 收到 6px：
    10 列在 max-w-6xl（1104px）里放得下。选择器特指度 (0,1,1) 高于 utility 的 px-3 (0,1,0)。 */
-.dense th, .dense td { padding-left: 0.5rem; padding-right: 0.5rem; }
+.dense th, .dense td { padding-left: 0.375rem; padding-right: 0.375rem; }
