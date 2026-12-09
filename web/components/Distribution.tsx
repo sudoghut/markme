@@ -8,6 +8,7 @@ import {
   COLORS,
   DRIFT_NOTE,
   TABLE_HORIZON,
+  bandLowers,
   cardState,
   fanSvg,
   pctFromLog,
@@ -50,9 +51,10 @@ export function DistRangeCell({ q, L }: { q: Quantiles | null; L: number | null 
     `80% 区间 ${pctFromLog(q.q10, 1)} 至 ${pctFromLog(q.q90, 1)}；` +
     `95% 区间 ${pctFromLog(q.q025, 1)} 至 ${pctFromLog(q.q975, 1)}`;
   return (
-    <span className="inline-flex items-center gap-2">
-      <span className="num w-16 text-right text-zinc-200">{widthText(q)}</span>
-      <span className="relative inline-block h-1 w-24" aria-hidden="true" title={text}>
+    // 数字在上、条在下（§4.2 的 M19 实测：并排放会把全池表格撑出 1104px 的容器）。
+    <span className="inline-flex flex-col items-center gap-1">
+      <span className="num text-zinc-200">{widthText(q)}</span>
+      <span className="relative inline-block h-1 w-20" aria-hidden="true" title={text}>
         {/* 须线 1px：q025–q975；不画底轨（§4.2）。 */}
         <span className="absolute top-1/2 h-px -translate-y-1/2 bg-zinc-300" style={{ left: p(q.q025), width: span(q.q025, q.q975) }} />
         {/* 粗段 4px：q10–q90。 */}
@@ -76,7 +78,7 @@ function summary(row: DistRow, upTo: number): string {
   const c = row.close_used;
   const usd = c === null ? "" : `（总回报等价 ${(c * Math.exp(q.q10)).toFixed(1)}–${(c * Math.exp(q.q90)).toFixed(1)} 美元）`;
   return (
-    `${row.symbol}：按 ${md} 收盘 ${c === null ? "" : `${c.toFixed(2)} 美元`}，` +
+    `${row.symbol}：按 ${md} 收盘${c === null ? "" : ` ${c.toFixed(2)} 美元`}，` +
     `${TABLE_HORIZON} 个交易日后的 80% 区间 ${pctFromLog(q.q10, 1)} 至 ${pctFromLog(q.q90, 1)}${usd}，` +
     `95% 区间 ${pctFromLog(q.q025)} 至 ${pctFromLog(q.q975)}`
   );
@@ -153,7 +155,8 @@ export function DistributionArray({
   /** 页面「数据截至」比分布日 D 新时，D 的日期（§5.5）；否则 null。 */
   staleD: string | null;
 }) {
-  const lowers = Array.from({ length: 30 }, (_, i) => skill.find((p) => p.h === i + 1)?.lo ?? -1);
+  // 与构建期核验同一个函数（缺任何一个期限就抛 —— 而构建期核验已经保证了它不缺）。
+  const lowers = bandLowers(skill);
   return (
     <section className="mt-8" aria-labelledby="dist">
       <DistributionDefs />
@@ -252,7 +255,7 @@ function DetailsTables({ items, skill }: { items: ArrayItem[]; skill: SkillPoint
                     const q = h <= st.upTo ? quantilesAt(row, h) : null;
                     return (
                       <td key={h} className="whitespace-nowrap px-2 py-1 text-right">
-                        {rng(q, "q10", "q90")} / {rng(q, "q025", "q975")}
+                        {q ? `${rng(q, "q10", "q90")} / ${rng(q, "q025", "q975")}` : "—"}
                       </td>
                     );
                   })}

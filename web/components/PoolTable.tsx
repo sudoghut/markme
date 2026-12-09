@@ -213,7 +213,8 @@ export function PoolTable({
       tabIndex={0}
       className="max-h-[calc(100dvh-7rem)] overflow-auto"
     >
-      <table className="w-full min-w-[56rem] border-collapse text-sm">
+      {/* 有分布列时整表收紧左右内边距（`.dense`，globals.css）：否则 10 列放不进 1104px（§4.2 的 M19 实测）。 */}
+      <table className={`w-full min-w-[56rem] border-collapse text-sm ${dist ? "dense" : ""}`}>
         <caption className="sr-only">
           全池速览：每只标的的最新价、20 日动量、距 EMA60、RSI(14)、β、年化 α
           {dist ? "、10 日 80% 收益区间" : ""}与最近事件

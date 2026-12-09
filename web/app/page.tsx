@@ -245,7 +245,11 @@ export default async function Dashboard({
           <DistributionUnavailable />
         ) : (
           (() => {
-            const shown = rows.map((r) => distBySymbol.get(r.symbol)).filter((r): r is DistRow => r !== undefined);
+            // 纵轴量程只看**真的画出来**的扇面（§5.2）：全池表格里是「数据缺失」的行画成灰框，不参与。
+            const shown = rows
+              .filter((r) => r.metrics !== null)
+              .map((r) => distBySymbol.get(r.symbol))
+              .filter((r): r is DistRow => r !== undefined && cardState(r, false).kind === "ok");
             const M = yRange(shown);
             const d = dist.rows[0]?.date ?? null;
             const orderCol = poolColumns(extraColumns, distColumn ? { subline: "", titleExtra: "" } : null).find(

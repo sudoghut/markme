@@ -188,7 +188,8 @@ export function yRange(rows: DistRow[]): number | null {
   let m = 0;
   let any = false;
   for (const r of rows) {
-    for (const h of HORIZONS) {
+    // 只看扇面画到的期限（与 okPrefix 一致；截断之后的期限不画，也不参与量程）。
+    for (let h = 1; h <= okPrefix(r); h++) {
       const q = quantilesAt(r, h);
       if (!q) continue;
       any = true;
@@ -407,6 +408,12 @@ function numArray(v: unknown): (number | null)[] {
 }
 
 /** 视图的一行 → `DistRow`。形状不对就抛（由 `loadDistribution` 折成 unavailable，不画错数）。 */
+function finiteOrNull(v: unknown): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
 export function parseRow(r: RawRow): DistRow {
   const status = r.status;
   if (!Array.isArray(status) || status.length !== 30 || !status.every((s) => STATUSES.has(String(s)))) {
@@ -416,7 +423,7 @@ export function parseRow(r: RawRow): DistRow {
     symbol: String(r.symbol),
     date: String(r.date),
     spec_hash: String(r.spec_hash),
-    close_used: r.close_used === null || r.close_used === undefined ? null : Number(r.close_used),
+    close_used: finiteOrNull(r.close_used),
     status: status as Status[],
     q025: numArray(r.q025),
     q10: numArray(r.q10),
@@ -476,10 +483,12 @@ export function esc(s: string): string {
  */
 export function fanSvg(row: DistRow, upTo: number, M: number, lowers: number[], summary: string): string {
   const parts: string[] = [];
+  // §7：role="img" + aria-labelledby 指向自己的 <title>；id 只留字母数字，免得标的代码里的字符破坏属性。
+  const tid = `dist-t-${row.symbol.replace(/[^A-Za-z0-9]/g, "_")}`;
   const zeroY = half(yAt(0, M)) + 0.5;
   parts.push(
-    `<svg xmlns='http://www.w3.org/2000/svg' width='${CARD.w}' height='${CARD.h}' role='img' style='display:block'>`,
-    `<title>${esc(summary)}</title>`,
+    `<svg xmlns='http://www.w3.org/2000/svg' width='${CARD.w}' height='${CARD.h}' role='img' aria-labelledby='${tid}' style='display:block'>`,
+    `<title id='${tid}'>${esc(summary)}</title>`,
     // 由下到上：三层填充 → 0% 线 → 三层外缘描边 → 色带（§5.3）
     `<polygon points='${bandPolygon(row, upTo, "q025", "q975", M)}' fill='${COLORS.fill95}'/>`,
     `<polygon points='${bandPolygon(row, upTo, "q10", "q90", M)}' fill='${COLORS.fill80}'/>`,
