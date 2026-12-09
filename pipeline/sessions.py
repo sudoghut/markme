@@ -152,7 +152,9 @@ def _close_time_et(row: object) -> time:
             "交易所本地时间，而把它当 UTC 会让常规收盘被误判成半日市、"
             "闸门 2 提前 5 小时放行 —— 这里拒绝猜。"
         )
-    return ts.tz_convert("America/New_York").time()
+    # pandas-stubs 3.1.2 把 Timestamp.tz_convert 的返回标成了 Any；显式标注，行为不变。
+    close_et: time = ts.tz_convert("America/New_York").time()
+    return close_et
 
 
 @dataclass(frozen=True, slots=True)
