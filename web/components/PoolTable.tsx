@@ -136,7 +136,8 @@ function SortHeader({
         title={col.sortNote ? `${col.sortNote}${col.titleExtra ? `。${col.titleExtra}` : ""}` : undefined}
         // `whitespace-nowrap`：加了箭头之后「20日动量」「60日走势」会折成两行，
         // 把表头撑高、也把上一轮刚对齐好的「表头对准内容块中心」又搞歪。
-        className={`inline-flex items-baseline gap-1 whitespace-nowrap underline-offset-4 hover:underline ${active ? "text-zinc-200" : ""}`}
+        // 带第二行的那一列（收益分布）允许标签折行：否则它的表头把整列撑到 180px，表格放不进 1104px。
+        className={`inline-flex items-baseline gap-1 ${col.subline ? "" : "whitespace-nowrap "}underline-offset-4 hover:underline ${active ? "text-zinc-200" : ""}`}
       >
         <span>{col.label}</span>
         <span aria-hidden="true" className={`text-[9px] ${active ? "" : "text-zinc-700"}`}>
@@ -153,10 +154,11 @@ function SortHeader({
       {col.subline ? (
         // 第二行在 `<a>` 之外、`aria-hidden`：否则读屏会把它当列头逐格朗读；同样的内容在 `<caption>` 里（§4.2）。
         <span aria-hidden="true" className="mt-0.5 block whitespace-normal text-[11px] normal-case tracking-normal text-zinc-400">
+          {/* 分隔符放在 nowrap 片段**之外**：片段之间才有断行点，这一列才能收窄到最长那一段的宽度。 */}
           {col.subline.split(" · ").map((part, i) => (
-            <span key={part} className="whitespace-nowrap">
+            <span key={part}>
               {i > 0 ? " · " : ""}
-              {part}
+              <span className="whitespace-nowrap">{part}</span>
             </span>
           ))}
         </span>
