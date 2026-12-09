@@ -220,13 +220,22 @@ def run_distribution(
     with data_transaction(conn):
         report.rows = upsert_distribution(conn, all_rows)
     # 事务提交之后才请前端重新生成（§8）：daily 那次重验证发生在本管道之前。
-    report.revalidate_error = (revalidate or _revalidate_site)()
+    # ``revalidate`` 为 None 时不重验证（测试）；``main`` 总是传 ``_revalidate_site``。
+    if revalidate is not None:
+        report.revalidate_error = revalidate()
     return report
 
 
 def _revalidate_site() -> str | None:
-    """复用价格管道的 ``revalidate_site``（非 200 记为失败）；成功或未配置时返回 ``None``。"""
+    """复用价格管道的 ``revalidate_site``（非 200 记为失败）；成功时返回 ``None``。
+
+    与 daily 不同，``SITE_URL`` / ``REVALIDATE_TOKEN`` 缺失**算失败**（§8）：漏配不会报错，
+    只会让「以下为 {D} 收盘」天天出现。
+    """
     from pipeline.run_daily import RunReport, revalidate_site
+
+    if not os.environ.get("SITE_URL") or not os.environ.get("REVALIDATE_TOKEN"):
+        return "未配置 SITE_URL / REVALIDATE_TOKEN，页面不会按需刷新"
 
     rr = RunReport(status="ok")
     revalidate_site(rr)
@@ -250,6 +259,7 @@ def main(argv: list[str] | None = None) -> int:
             today=today,
             calendar=load_calendar(),
             fetch=lambda syms, start, end: yfinance_frame(syms, start, end),
+            revalidate=_revalidate_site,
         )
     sys.stdout.write(f"{'ok' if report.exit_code == 0 else 'failed'}: {report.describe()}\n")
     return report.exit_code
