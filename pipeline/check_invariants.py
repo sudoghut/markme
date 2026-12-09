@@ -21,8 +21,8 @@ from pipeline.invariants import INVARIANTS_SQL, run_invariants
 __all__ = ["FILES", "main"]
 
 #: ``--file distribution`` 跑收益分布的不变式（docs/add-return-distribution.md §8）。
-#: 它们在迁移 0005 执行前会因为表不存在而失败，所以不进 keepalive 跑的 invariants.sql，
-#: 由 distribution workflow 单独跑。
+#: 它们始终留在单独的文件里（不并进主文件，免得告警互相串扰）：distribution workflow 跑它，
+#: 上线之后 keepalive 也在最后一步跑它。
 FILES: dict[str, Path] = {
     "main": INVARIANTS_SQL,
     "distribution": INVARIANTS_SQL.with_name("invariants_distribution.sql"),
