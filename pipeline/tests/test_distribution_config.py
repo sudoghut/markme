@@ -76,8 +76,7 @@ def test_view_omits_direction_fields() -> None:
     assert len(view) == 2
     body = view[1].split(";", 1)[0]
     # 去掉 SQL 注释再断言：注释里解释「不提供 q50」，断言不能命中解释文字。
-    body = "
-".join(line.split("--", 1)[0] for line in body.splitlines())
+    body = "\n".join(line.split("--", 1)[0] for line in body.splitlines())
     assert "q975" in body  # 作用域确实是视图的选择列表
     for col in ("q50", "q05", "q95", "p_touch"):
         assert col not in body, col
