@@ -314,7 +314,8 @@ function buildDistColumn(
   const verified = coverageUsable(
     evidence.blocks.coverage,
     distCfg.spec_hash,
-    dist.rows.map((r) => r.spec_hash),
+    // 只看当前池内（页面上展示的）标的的行：视图可能带出 D 算完后才停用的标的（§8），它的旧 spec_hash 不该拖累整列。
+    dist.rows.filter((r) => rows.some((x) => x.symbol === r.symbol)).map((r) => r.spec_hash),
   );
   if (!verified) notes.push("覆盖率未验证");
   if (d && d !== asOf) notes.push(`按 ${d} 收盘`);
