@@ -262,7 +262,7 @@ export function PoolTable({
                     <span className="font-medium text-zinc-100" title={dist ? r.name : undefined}>
                       {r.symbol}
                     </span>
-                    {/* 有分布列时不印全名（改为代码的悬停提示）：真实名称里最长的词（Semiconductor）决定这一列的
+                    {/* 有分布列时不印全名（改为代码的悬停提示 + 给读屏的 sr-only 全名）：真实名称里最长的词（Semiconductor）决定这一列的
                         最小宽度，容器最宽 1104px，印出来就会把表格撑出去（docs/reviews/M19.md 第 2 轮，用
                         universe.yaml 的真实名称实测；截断成定宽反而更宽）。 */}
                     {dist ? (
