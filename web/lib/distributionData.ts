@@ -8,53 +8,22 @@
  * - `unavailable`：`enabled: true` 时读失败（表或视图不存在、授权丢失）**或视图为空**。说一句话，不消失；
  * - `ok`：画。
  */
-import { distribution } from "./config";
-import type { DistRow, Status } from "./distribution";
+import { distribution, evidence } from "./config";
+import { bandLowers, checkBandBrightness, parseRow, type DistRow, type RawRow } from "./distribution";
 import { rest } from "./supabase";
+
+/**
+ * 构建期亮度核验（§5.3）：快照是人工照抄的；照抄进来的技能曲线若让 h = 1、2 叠纹后不再是最亮段，
+ * 读者会把最亮处读到 h ≈ 3。**在模块加载时抛**，于是 `next build` 收集页面数据时就失败 ——
+ * 失败发生在照抄的那个 PR 里，而不是上线之后。
+ */
+const brightness = checkBandBrightness(bandLowers(evidence.blocks.skill.by_horizon));
+if (brightness) throw new Error(brightness);
 
 export type DistributionStatus =
   | { kind: "hidden" }
   | { kind: "unavailable"; reason: string }
   | { kind: "ok"; rows: DistRow[] };
-
-const STATUSES: ReadonlySet<string> = new Set<Status>([
-  "ok",
-  "insufficient_history",
-  "missing_session",
-  "missing_ohlc",
-  "bad_bar",
-  "source_mismatch",
-  "fetch_failed",
-  "fit_failed",
-]);
-
-type RawRow = Record<string, unknown>;
-
-function numArray(v: unknown): (number | null)[] {
-  if (!Array.isArray(v) || v.length !== 30) throw new Error("分位数数组长度不是 30");
-  return v.map((x) => (x === null ? null : Number(x)));
-}
-
-/** 视图的一行 → `DistRow`。形状不对就抛（由 `loadDistribution` 折成 unavailable，不画错数）。 */
-export function parseRow(r: RawRow): DistRow {
-  const status = r.status;
-  if (!Array.isArray(status) || status.length !== 30 || !status.every((s) => STATUSES.has(String(s)))) {
-    throw new Error(`${String(r.symbol)} 的状态数组不合法`);
-  }
-  return {
-    symbol: String(r.symbol),
-    date: String(r.date),
-    spec_hash: String(r.spec_hash),
-    close_used: r.close_used === null || r.close_used === undefined ? null : Number(r.close_used),
-    status: status as Status[],
-    q025: numArray(r.q025),
-    q10: numArray(r.q10),
-    q25: numArray(r.q25),
-    q75: numArray(r.q75),
-    q90: numArray(r.q90),
-    q975: numArray(r.q975),
-  };
-}
 
 export async function loadDistribution(revalidate: number): Promise<DistributionStatus> {
   if (!distribution.enabled) return { kind: "hidden" };

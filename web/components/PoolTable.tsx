@@ -12,6 +12,8 @@ import { Alpha, BetaScale, DivergingBar, EventChip, Missing, RsiBar, Signed, Spa
 import { isProvisional, metricValue } from "@/lib/metricValue";
 import { nextEvent } from "@/lib/nextEvent";
 import { poolColumns, type ExtraColumn, type PoolColumn } from "@/lib/columns";
+import type { Quantiles } from "@/lib/distribution";
+import { DistRangeCell } from "./Distribution";
 import { defaultDir, nextSort, sortHref, type SortState } from "@/lib/sort";
 import { EM_DASH, fmt, isMissing } from "@/lib/format";
 import type { MetricRow, PriceRow, StrengthRow, SymbolRow } from "@/lib/supabase";
@@ -24,7 +26,21 @@ export type Row = {
   spark: number[];
   latestClose: number | null;
   closeIsAdjusted: boolean;
+  /** 收益分布列（§4）：10 日的六个分位数；非理想态时为 `null`，`distCell` 给出短句。 */
+  dist?: Quantiles | null;
+  distCell?: string | null;
+  distWidth?: number | null;
 };
+
+/** 收益分布列的整列状态（§4.5）。`null` = `hidden`，这一列不出现。 */
+export type DistColumn = {
+  mode: "ok" | "unavailable";
+  /** 尺子半宽 L（对数）；没有 ok 行时为 `null`。 */
+  L: number | null;
+  subline: string;
+  titleExtra: string;
+  caption: string;
+} | null;
 
 /**
  * 一个指标单元格。
@@ -117,7 +133,7 @@ function SortHeader({
         // 拖了 141px，§10.6 的陈旧黄条和「数据截至」双双出视野 —— 而排序链接
         // 可分享正是这套方案的卖点，收到链接的人第一屏就看不到「管道停了」。
         // 详细的测量与为什么 `scroll-margin-top` 救不了它，见 §10.2 的取舍块。
-        title={col.sortNote}
+        title={col.sortNote ? `${col.sortNote}${col.titleExtra ? `。${col.titleExtra}` : ""}` : undefined}
         // `whitespace-nowrap`：加了箭头之后「20日动量」「60日走势」会折成两行，
         // 把表头撑高、也把上一轮刚对齐好的「表头对准内容块中心」又搞歪。
         className={`inline-flex items-baseline gap-1 whitespace-nowrap underline-offset-4 hover:underline ${active ? "text-zinc-200" : ""}`}
@@ -134,6 +150,17 @@ function SortHeader({
           {`：按此列${nextWord}排列${col.sortNote ? `（${col.sortNote}）` : ""}`}
         </span>
       </a>
+      {col.subline ? (
+        // 第二行在 `<a>` 之外、`aria-hidden`：否则读屏会把它当列头逐格朗读；同样的内容在 `<caption>` 里（§4.2）。
+        <span aria-hidden="true" className="mt-0.5 block whitespace-normal text-[11px] normal-case tracking-normal text-zinc-400">
+          {col.subline.split(" · ").map((part, i) => (
+            <span key={part} className="whitespace-nowrap">
+              {i > 0 ? " · " : ""}
+              {part}
+            </span>
+          ))}
+        </span>
+      ) : null}
     </th>
   );
 }
@@ -158,10 +185,13 @@ export function PoolTable({
   sort,
   path,
   params,
+  dist = null,
 }: {
   rows: Row[];
   benchmark: string;
   extraColumns?: ExtraColumn[];
+  /** 收益分布列（§4）；`null` 时不出现。 */
+  dist?: DistColumn;
   /** 当前排序状态（由页面从 URL 解析，见 `lib/sort.ts`）。 */
   sort: SortState;
   /** 表头链接的基准路径与要原样带走的其余查询参数。 */
@@ -169,7 +199,7 @@ export function PoolTable({
   params: Record<string, string | string[] | undefined>;
 }) {
   // 列定义只有一份（`lib/columns.ts`）：表头、排序白名单、缺失行的 colSpan 都读它。
-  const columns = poolColumns(extraColumns);
+  const columns = poolColumns(extraColumns, dist ? { subline: dist.subline, titleExtra: dist.titleExtra } : null);
   return (
     // **纵向也必须是滚动容器**，不只是横向。
     // sticky 钉的是「最近的滚动容器」—— 初版这里只有 `overflow-x-auto`，
@@ -185,12 +215,15 @@ export function PoolTable({
     >
       <table className="w-full min-w-[56rem] border-collapse text-sm">
         <caption className="sr-only">
-          全池速览：每只标的的最新价、20 日动量、距 EMA60、RSI(14)、β、年化 α 与最近事件
+          全池速览：每只标的的最新价、20 日动量、距 EMA60、RSI(14)、β、年化 α
+          {dist ? "、10 日 80% 收益区间" : ""}与最近事件
+          {dist ? `。${dist.caption}` : ""}
         </caption>
         <thead>
           {/* 表头那条下边框改由 `.frozen-head` 的 inset shadow 画 ——
               `border-collapse` 的表里，sticky 单元格的 border 会跟着表滚走。 */}
-          <tr className="text-xs uppercase tracking-wide text-zinc-500">
+          {/* 整行表头 zinc-400：zinc-500 对 ink-950 只有约 4.0:1，12px 字不达 AA（docs/add-return-distribution.md §4.2）。 */}
+          <tr className="align-top text-xs uppercase tracking-wide text-zinc-400">
             {columns.map((c, i) => (
               <SortHeader
                 key={c.id}
@@ -268,6 +301,17 @@ export function PoolTable({
                     <Cell row={m} id="alpha_beta_126" numeric="num w-20">
                       <Alpha value={metricValue(m, "alpha_annual")} t={metricValue(m, "alpha_t_stat")} />
                     </Cell>
+                    {dist ? (
+                      <td className="px-3 py-2 text-center">
+                        {r.dist ? (
+                          <DistRangeCell q={r.dist} L={dist.mode === "ok" ? dist.L : null} />
+                        ) : r.distCell && dist.mode === "ok" ? (
+                          <span className="text-xs text-zinc-400">{r.distCell}</span>
+                        ) : (
+                          <DistRangeCell q={null} L={null} />
+                        )}
+                      </td>
+                    ) : null}
                     <td className="px-3 py-2 text-center">
                       <NextEvent row={m} />
                     </td>
