@@ -1,0 +1,52 @@
+# 研究结论快照（docs/add-return-distribution.md §3）。**照抄自 low-buy，不手改**（AGENTS.md「独立性」）。
+# 研究结论变了，就从 low-buy 重新照抄（生成脚本不进仓库：它只做逐项抄写与取整，不复算任何东西）。
+# 每个证据块各带出处提交。T-028 之前没有 coverage 块，前端一律按「未验证」画（§3.2）。
+blocks:
+  skill:
+    # 相对历史分布的优势 S(h) = 1 − qCRPS(F_h)/qCRPS(B0_h)，开发期（2012–2018）描述性，95% fixed-b 区间。
+    anchor: open
+    source: {repo: low-buy, commit: 4ccbe6f, file: qqq/studies/horizon_skill/results/gate.json, key: descriptive_D.G10}
+    pool: G10
+    n_dates: 1713
+    by_horizon:
+      - {h: 1, s: 0.020068, lo: 0.014412, hi: 0.025723}
+      - {h: 2, s: 0.015117, lo: 0.009127, hi: 0.021107}
+      - {h: 3, s: 0.011698, lo: 0.005554, hi: 0.017842}
+      - {h: 4, s: 0.010276, lo: 0.004422, hi: 0.016130}
+      - {h: 5, s: 0.009153, lo: 0.002714, hi: 0.015592}
+      - {h: 6, s: 0.008646, lo: 0.001870, hi: 0.015422}
+      - {h: 7, s: 0.008509, lo: 0.001200, hi: 0.015818}
+      - {h: 8, s: 0.008114, lo: 0.000528, hi: 0.015701}
+      - {h: 9, s: 0.007637, lo: -0.000067, hi: 0.015341}
+      - {h: 10, s: 0.006851, lo: -0.000743, hi: 0.014445}
+      - {h: 11, s: 0.006272, lo: -0.001206, hi: 0.013750}
+      - {h: 12, s: 0.005608, lo: -0.002031, hi: 0.013246}
+      - {h: 13, s: 0.005243, lo: -0.002092, hi: 0.012579}
+      - {h: 14, s: 0.004801, lo: -0.002387, hi: 0.011989}
+      - {h: 15, s: 0.004518, lo: -0.002768, hi: 0.011803}
+      - {h: 16, s: 0.004347, lo: -0.002870, hi: 0.011564}
+      - {h: 17, s: 0.004146, lo: -0.003310, hi: 0.011603}
+      - {h: 18, s: 0.004210, lo: -0.003398, hi: 0.011818}
+      - {h: 19, s: 0.004389, lo: -0.003238, hi: 0.012015}
+      - {h: 20, s: 0.004740, lo: -0.002795, hi: 0.012275}
+      - {h: 21, s: 0.004890, lo: -0.002481, hi: 0.012262}
+      - {h: 22, s: 0.004855, lo: -0.002427, hi: 0.012138}
+      - {h: 23, s: 0.004932, lo: -0.001968, hi: 0.011831}
+      - {h: 24, s: 0.004928, lo: -0.001679, hi: 0.011535}
+      - {h: 25, s: 0.004914, lo: -0.001752, hi: 0.011580}
+      - {h: 26, s: 0.004974, lo: -0.001509, hi: 0.011456}
+      - {h: 27, s: 0.004813, lo: -0.001654, hi: 0.011281}
+      - {h: 28, s: 0.004611, lo: -0.001906, hi: 0.011129}
+      - {h: 29, s: 0.004413, lo: -0.002315, hi: 0.011140}
+      - {h: 30, s: 0.004168, lo: -0.002611, hi: 0.010946}
+  gate:
+    # 正式检验：1..30 日每个期限都在设计阶段的功效闸门未通过（T1-killed），即「没有检验」，不是「检验后为假」。
+    anchor: open
+    source: {repo: low-buy, commit: 4ccbe6f, file: qqq/studies/horizon_skill/results/gate.json, key: gate}
+    plan: {repo: low-buy, commit: b5690e2, file: doc/HORIZON_SKILL_CURVE_PLAN.md}
+    content_horizon: {label: not-tested, reason: design-stage-gate}
+  direction:
+    # 方向：留出期（2019–2026）P(上涨) 的 Brier 技能 ≈ 0（QQQ +0.02%，MU −0.00%），是 §0.1 第 1 条「不出方向」的依据。
+    source: {repo: low-buy, commit: 38850d4, file: qqq/studies/two_week_density/results/holdout.txt}
+    brier_skill: {QQQ: 0.0002, MU: -0.0000}
+    label: no-directional-skill

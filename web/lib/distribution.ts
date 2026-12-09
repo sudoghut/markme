@@ -336,3 +336,38 @@ export function coverageUsable(
   if (block.spec_hash !== configHash) return false;
   return rowHashes.length > 0 && rowHashes.every((h) => h === configHash);
 }
+
+/**
+ * 内侧外缘折线，按段拆开（§5.2）：相邻两个期限之间的一段，若任一端与外侧那条的间距 < 1.5px，
+ * 这一段从内侧折线中断开；外侧那条始终完整。返回若干段 `points`（每段至少两点）。
+ */
+export function innerEdgeSegments(
+  row: DistRow,
+  upTo: number,
+  inner: keyof Quantiles,
+  outer: keyof Quantiles,
+  M: number,
+): string[] {
+  const out: string[] = [];
+  let cur: string[] = [];
+  const flush = () => {
+    if (cur.length >= 2) out.push(cur.join(" "));
+    cur = [];
+  };
+  let prevOk = false;
+  for (let h = 1; h <= upTo; h++) {
+    const q = quantilesAt(row, h);
+    if (!q) break;
+    const ok = Math.abs(yAt(q[inner], M) - yAt(q[outer], M)) >= 1.5;
+    const pt = `${half(xAt(h))},${half(yAt(q[inner], M))}`;
+    if (ok) {
+      if (!prevOk) flush();
+      cur.push(pt);
+    } else {
+      flush();
+    }
+    prevOk = ok;
+  }
+  flush();
+  return out;
+}

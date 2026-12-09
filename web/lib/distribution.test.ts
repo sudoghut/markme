@@ -16,6 +16,7 @@ import {
   composite,
   coverageUsable,
   dotCoverage,
+  innerEdgeSegments,
   okPrefix,
   pctFromLog,
   quantilesAt,
@@ -206,5 +207,18 @@ describe("快照钥匙（§3.2）", () => {
     assert.equal(coverageUsable({ anchor: "close", spec_hash: "b".repeat(64) }, h, [h]), false);
     assert.equal(coverageUsable({ anchor: "close", spec_hash: h }, h, [h, "c".repeat(64)]), false);
     assert.equal(coverageUsable(undefined, h, [h]), false);
+  });
+});
+
+describe("内侧外缘按段拆开（§5.2）", () => {
+  test("间距足够时一整条；极短期限贴得太近的那几段断开", () => {
+    const r = row("QQQ", 0.02);
+    const M = yRange([r])!;
+    assert.equal(innerEdgeSegments(r, 30, "q90", "q975", M).length, 1);
+    // 量程 ≈ 0.95：q90 与 q975 的像素间距约 0.57·√h，在 h ≈ 7 处越过 1.5px
+    const tight = yRange([row("WIDE", 0.08)])!;
+    const segs = innerEdgeSegments(r, 30, "q90", "q975", tight);
+    assert.ok(segs.length >= 1);
+    assert.ok(!segs[0]!.startsWith(`${CARD.left},`), "1 日那一点应被断开");
   });
 });
