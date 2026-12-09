@@ -7,6 +7,10 @@ import { describe, test } from "node:test";
 import {
   CARD,
   COLORS,
+  axisSet,
+  bandParts,
+  innerEdgeGaps,
+  xTicks,
   bandColor,
   bandGroups,
   bandParam,
@@ -26,6 +30,7 @@ import {
   esc,
   fanSvg,
   drawnHorizons,
+  edgeLine,
   innerEdgeSegments,
   okPrefix,
   pctFromLog,
@@ -315,5 +320,49 @@ describe("SVG id 唯一", () => {
     const b = fanSvg(row("BRK-B", 0.02), 30, M, Array(30).fill(0.01), "x");
     const id = (s: string) => /aria-labelledby='([^']+)'/.exec(s)![1];
     assert.notEqual(id(a), id(b));
+  });
+});
+
+
+describe("小图分层开关（§0.5 M21）", () => {
+  test("三个量程：分位数嵌套所以 M95 ≥ M80 ≥ M50；与只看那一层的 yRange 相同", () => {
+    const rows = [row("AAA", 0.02), row("BBB", 0.04)];
+    const a = axisSet(rows)!;
+    assert.equal(a[95], yRange(rows));
+    // BBB 30 日 q90 = 1.2816·0.04·√30 ≈ 0.281 → +32.4%；×1.1 ≈ 35.7% → 40%
+    assert.ok(Math.abs(a[80] - 0.4) < 1e-12, String(a[80]));
+    assert.ok(Math.abs(a[50] - 0.2) < 1e-12, String(a[50]));
+    assert.ok(a[95] >= a[80] && a[80] >= a[50]);
+    assert.equal(axisSet([row("AAA", 0.02, Array<Status>(30).fill("bad_bar"))]), null);
+  });
+
+  test("补线与断开的段合起来正好覆盖整条折线（每条相邻两点的边恰好出现一次）", () => {
+    const r = row("QQQ", 0.02);
+    const tight = yRange([row("WIDE", 0.08)])!; // 量程大，极短期限上贴得近，会断开
+    const edges = (lines: string[]) =>
+      lines.flatMap((l) => {
+        const p = l.split(" ");
+        return p.slice(1).map((q, i) => `${p[i]}>${q}`);
+      });
+    const seg = edges(innerEdgeSegments(r, 30, "q90", "q975", tight));
+    const gap = edges(innerEdgeGaps(r, 30, "q90", "q975", tight));
+    assert.ok(gap.length > 0, "这个量程下应当有断开的段");
+    const whole = edges([edgeLine(r, 30, "q90", tight)]);
+    assert.deepEqual([...seg, ...gap].sort(), whole.sort());
+  });
+
+  test("带 axes 时的结构：裁剪在外层、放大在内层、层的类、共享 <use>；不带时与 M20 结构相同", () => {
+    const r = row("AAA", 0.02);
+    const axes = axisSet([r])!;
+    const lows = Array(30).fill(0.01);
+    const svg = fanSvg(r, 30, axes[95], lows, "s", axes);
+    assert.equal((svg.match(/<g clip-path='url\(#dist-clip\)'><g class='pl'>/g) ?? []).length, 2);
+    for (const c of ["b95", "b80", "b50"]) assert.ok(svg.includes(`class='${c}'`) || svg.includes(` ${c}`), c);
+    for (const id of ["dist-tk95", "dist-tk80", "dist-tk50", "dist-xt", "dist-band"]) assert.ok(svg.includes(`href='#${id}'`), id);
+    assert.ok(!svg.includes("<rect "), "色带与分隔线走共享 symbol");
+    const plain = fanSvg(r, 30, axes[95], lows, "s");
+    assert.ok(!plain.includes("clip-path") && !plain.includes("<use"));
+    assert.equal((plain.match(/<rect /g) ?? []).length, bandParts(lows).filter((x) => x.startsWith("<rect")).length);
+    assert.deepEqual(xTicks().map((t) => t.h), [1, 5, 10, 20, 30]);
   });
 });

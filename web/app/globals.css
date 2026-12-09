@@ -171,7 +171,27 @@
    重复了 16×10 次的刻度属性与 16×8 次的描边属性收进这两个类 —— 体积预算（§7）。
    颜色值与 COLORS.zinc400 同一个（tailwind 的 zinc-400）。 */
 .dt { font-size: 10px; fill: theme(colors.zinc.400); font-variant-numeric: tabular-nums; }
-.de { fill: none; stroke-width: 1; stroke-dasharray: 3 2; }
+.de { fill: none; stroke-width: 1; stroke-dasharray: 3 2; vector-effect: non-scaling-stroke; }
+
+/* 小图分层开关（docs/add-return-distribution.md §0.5 M21）：零客户端 JS，CSS `:has()` 读复选框。
+   默认（以及不支持 :has() 的浏览器）：全显示、M95 量程、M95 刻度 —— 与 M20 相同。
+   只在至少勾了一个时生效（全不勾等同全勾）。放大比例是阵列 <section class="dist-arr"> 上的 CSS 变量（全池一个值）。 */
+.pl { transform-box: view-box; transform-origin: 0 48px; }
+.g80, .g50, .tk80, .tk50, .ax80, .ax50, .dist-bt { display: none; }
+@supports selector(:has(*)) { .dist-bt { display: flex; } }
+.dist-arr:has(.bt:checked):has(#bt95:not(:checked)) .b95 { display: none; }
+.dist-arr:has(.bt:checked):has(#bt80:not(:checked)) .b80 { display: none; }
+.dist-arr:has(.bt:checked):has(#bt50:not(:checked)) .b50 { display: none; }
+/* 95% 关：80% 成为最外层，补齐它断开的那几段；最外层是 80%（或 50%）时放大、换刻度 */
+.dist-arr:has(.bt:checked):has(#bt95:not(:checked)) .g80 { display: inline; }
+.dist-arr:has(.bt:checked):has(#bt95:not(:checked)):has(#bt80:checked) .pl { transform: scaleY(var(--k80)); }
+.dist-arr:has(.bt:checked):has(#bt95:not(:checked)):has(#bt80:checked) :is(.tk95, .ax95) { display: none; }
+.dist-arr:has(.bt:checked):has(#bt95:not(:checked)):has(#bt80:checked) :is(.tk80, .ax80) { display: inline; }
+.dist-arr:has(.bt:checked):has(#bt95:not(:checked)):has(#bt80:not(:checked)) .pl { transform: scaleY(var(--k50)); }
+.dist-arr:has(.bt:checked):has(#bt95:not(:checked)):has(#bt80:not(:checked)) :is(.tk95, .ax95) { display: none; }
+.dist-arr:has(.bt:checked):has(#bt95:not(:checked)):has(#bt80:not(:checked)) :is(.tk50, .ax50) { display: inline; }
+/* 50% 成为最外层（80%、95% 都关）时才把它断开的那几段补上；95% 还开着时照旧断开，免得短期限上叠成一串（§0.5 #4） */
+.dist-arr:has(.bt:checked):has(#bt80:not(:checked)):has(#bt95:not(:checked)) .g50 { display: inline; }
 
 /* 全池表格多了分布列时（docs/add-return-distribution.md §4.2）把单元格左右内边距从 12px 收到 6px：
    10 列在 max-w-6xl（1104px）里放得下。选择器特指度 (0,1,1) 高于 utility 的 px-3 (0,1,0)。 */

@@ -159,7 +159,36 @@ export function driftNote(specHashes: string[]): string {
 
 /** 一组分位数里离 0 最远的简单收益（`max(1 − exp(q025), exp(q975) − 1)`）。 */
 export function reach(q: Quantiles): number {
-  return Math.max(-Math.expm1(q.q025), Math.expm1(q.q975));
+  return reachOf(q, "q025", "q975");
+}
+
+/** 一层（lo/hi 两个分位数）离 0 最远的简单收益。 */
+export function reachOf(q: Quantiles, lo: keyof Quantiles, hi: keyof Quantiles): number {
+  return Math.max(-Math.expm1(q[lo]), Math.expm1(q[hi]));
+}
+
+// ---------------------------------------------------------------------------
+// 小图分层开关（§0.5 M21）：纯 CSS 切换，服务端预先算好三个量程
+// ---------------------------------------------------------------------------
+
+export type Band = 50 | 80 | 95;
+/** 由内到外。 */
+export const BANDS: readonly Band[] = [50, 80, 95];
+/** 每一层的下沿、上沿分位数。 */
+export const BAND_KEYS: Record<Band, readonly [keyof Quantiles, keyof Quantiles]> = {
+  50: ["q25", "q75"],
+  80: ["q10", "q90"],
+  95: ["q025", "q975"],
+};
+
+/** 三个量程：最外层分别是 95% / 80% / 50% 时（§0.5 #5）。全为 null 表示没有可画的行。 */
+export type AxisSet = Record<Band, number> | null;
+
+export function axisSet(rows: DistRow[]): AxisSet {
+  const m95 = yRange(rows, 95);
+  const m80 = yRange(rows, 80);
+  const m50 = yRange(rows, 50);
+  return m95 === null || m80 === null || m50 === null ? null : { 95: m95, 80: m80, 50: m50 };
 }
 
 /** 尺子半宽 P（简单收益）：池内 10 日 `reach`，向上取整到 5%；没有 ok 行时为 `null`。 */
@@ -221,7 +250,8 @@ export function bandSegment(h: number): [number, number] {
  * 纵轴量程 M（简单收益，§5.2 M20）：池内所有画出的 ok 期限的 `reach` 再留 10%，向上取整到 10%
  * （超过 100% 时取整到 20%），所以 `M/2` 总是整数百分比；没有 ok 行时为 `null`。
  */
-export function yRange(rows: DistRow[]): number | null {
+export function yRange(rows: DistRow[], outer: Band = 95): number | null {
+  const [lo, hi] = BAND_KEYS[outer];
   let m = 0;
   let any = false;
   for (const r of rows) {
@@ -230,7 +260,7 @@ export function yRange(rows: DistRow[]): number | null {
       const q = quantilesAt(r, h);
       if (!q) continue;
       any = true;
-      m = Math.max(m, reach(q));
+      m = Math.max(m, reachOf(q, lo, hi));
     }
   }
   if (!any || !Number.isFinite(m)) return null;
@@ -433,6 +463,43 @@ export function innerEdgeSegments(
   return out;
 }
 
+/**
+ * `innerEdgeSegments` 断开的那几段（相邻两点里至少一个间距 < 1.5px 的边），用来在外层隐藏时把内层外缘补成整条
+ * （§0.5 #4）：两者合起来正好覆盖整条折线。没有断开时返回空。
+ */
+export function innerEdgeGaps(
+  row: DistRow,
+  upTo: number,
+  inner: keyof Quantiles,
+  outer: keyof Quantiles,
+  M: number,
+): string[] {
+  const pts: { p: string; ok: boolean }[] = [];
+  for (const h of drawnHorizons(upTo)) {
+    const q = quantilesAt(row, h);
+    if (!q) break;
+    pts.push({
+      p: `${half(xAt(h))},${half(yAt(q[inner], M))}`,
+      ok: Math.abs(yAt(q[inner], M) - yAt(q[outer], M)) >= 1.5,
+    });
+  }
+  const out: string[] = [];
+  let cur: string[] = [];
+  for (let k = 0; k + 1 < pts.length; k++) {
+    const a = pts[k]!;
+    const b = pts[k + 1]!;
+    if (!(a.ok && b.ok)) {
+      if (cur.length === 0) cur.push(a.p);
+      cur.push(b.p);
+    } else if (cur.length) {
+      out.push(cur.join(" "));
+      cur = [];
+    }
+  }
+  if (cur.length) out.push(cur.join(" "));
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // 视图行解析与快照下限（不做 I/O，所以放在这里、能被 node:test 直接测）
 // ---------------------------------------------------------------------------
@@ -529,7 +596,18 @@ export function esc(s: string): string {
  * 全部内容由本函数从数字生成，唯一的数据文本（`summary`）经 `esc` 转义。
  * 属性一律用**单引号**：双引号在 flight 字符串里要被转义两层，单引号不用（实测省下一大截）。
  */
-export function fanSvg(row: DistRow, upTo: number, M: number, lowers: number[], summary: string): string {
+/**
+ * `axes` 给出时（M21，§0.5）：绘图组带上层的类与放大用的类，额外印 M80 / M50 两套刻度、内层外缘的切换版本。
+ * 不给时输出与 M20 相同的结构（测试与非 M21 调用）。
+ */
+export function fanSvg(
+  row: DistRow,
+  upTo: number,
+  M: number,
+  lowers: number[],
+  summary: string,
+  axes: AxisSet = null,
+): string {
   const parts: string[] = [];
   // §7：role="img" + aria-labelledby 指向自己的 <title>；id 只留字母数字，免得标的代码里的字符破坏属性。
   const tid = `dist-t-${[...row.symbol].map((ch) => (/[A-Za-z0-9]/.test(ch) ? ch : `_${ch.codePointAt(0)}_`)).join("")}`;
@@ -537,42 +615,91 @@ export function fanSvg(row: DistRow, upTo: number, M: number, lowers: number[], 
   parts.push(
     `<svg xmlns='http://www.w3.org/2000/svg' width='${CARD.w}' height='${CARD.h}' role='img' aria-labelledby='${tid}' style='display:block'>`,
     `<title id='${tid}'>${esc(summary)}</title>`,
-    // 由下到上：三层填充 → 0% 线 → 三层外缘描边 → 色带（§5.3）
-    `<polygon points='${bandPolygon(row, upTo, "q025", "q975", M)}' fill='${COLORS.fill95}'/>`,
-    `<polygon points='${bandPolygon(row, upTo, "q10", "q90", M)}' fill='${COLORS.fill80}'/>`,
-    `<polygon points='${bandPolygon(row, upTo, "q25", "q75", M)}' fill='${COLORS.fill50}'/>`,
+  );
+  const t = axes !== null;
+  // 绘图组：外层 <g> 裁到绘图区，内层 <g class='pl'> 由 CSS 按显示中的最外层放大（§0.5 #5）。
+  const open = t ? "<g clip-path='url(#dist-clip)'><g class='pl'>" : "";
+  const close = t ? "</g></g>" : "";
+  const cls = (c: string) => (t ? ` class='${c}'` : "");
+  // 由下到上：三层填充 → 0% 线 → 三层外缘描边 → 色带（§5.3）
+  parts.push(
+    open,
+    `<polygon${cls("b95")} points='${bandPolygon(row, upTo, "q025", "q975", M)}' fill='${COLORS.fill95}'/>`,
+    `<polygon${cls("b80")} points='${bandPolygon(row, upTo, "q10", "q90", M)}' fill='${COLORS.fill80}'/>`,
+    `<polygon${cls("b50")} points='${bandPolygon(row, upTo, "q25", "q75", M)}' fill='${COLORS.fill50}'/>`,
+    close,
     `<line x1='${CARD.left}' x2='${CARD.left + CARD.plotW}' y1='${zeroY}' y2='${zeroY}' stroke='${COLORS.zinc400}' stroke-width='1'/>`,
   );
-  const line = (pts: string, color: string) =>
+  const line = (pts: string, color: string, extra = "") =>
     // class `de`（globals.css）：fill none、1px、3-2 虚线 —— 未验证：外缘一律虚线（§5.3）
-    `<polyline class='de' points='${pts}' stroke='${color}'/>`;
-  parts.push(line(edgeLine(row, upTo, "q975", M), COLORS.zinc400), line(edgeLine(row, upTo, "q025", M), COLORS.zinc400));
-  // 内层外缘与外侧那条间距 < 1.5px 时逐段断开（§5.2）
-  for (const [inner, outer, color] of [
-    ["q90", "q975", COLORS.zinc300],
-    ["q10", "q025", COLORS.zinc300],
-    ["q75", "q90", COLORS.zinc200],
-    ["q25", "q10", COLORS.zinc200],
+    `<polyline class='de${extra}' points='${pts}' stroke='${color}'/>`;
+  parts.push(open);
+  const x = (c: string) => (t ? ` ${c}` : "");
+  parts.push(
+    line(edgeLine(row, upTo, "q975", M), COLORS.zinc400, x("b95")),
+    line(edgeLine(row, upTo, "q025", M), COLORS.zinc400, x("b95")),
+  );
+  // 内层外缘与外侧那条间距 < 1.5px 时逐段断开（§5.2）；M21 另出「外层隐藏时」的版本（§0.5 #4），类切换。
+  for (const [inner, outer, color, c] of [
+    ["q90", "q975", COLORS.zinc300, "b80 v80a"],
+    ["q10", "q025", COLORS.zinc300, "b80 v80a"],
+    ["q75", "q90", COLORS.zinc200, "b50 v50a"],
+    ["q25", "q10", COLORS.zinc200, "b50 v50a"],
   ] as const) {
-    for (const pts of innerEdgeSegments(row, upTo, inner, outer, M)) parts.push(line(pts, color));
+    for (const pts of innerEdgeSegments(row, upTo, inner, outer, M)) parts.push(line(pts, color, x(c)));
   }
-  for (const t of yTicks(M)) {
-    parts.push(
-      `<text class='dt' x='${CARD.left - 3}' y='${half(yAtSimple(t.r, M) + 3.5)}' text-anchor='end'>${t.label}</text>`,
-    );
+  if (t) {
+    // 某层成为显示中的最外层时，把它断开的那几段补上（§0.5 #4）：95% 关 → 补 80%；80%、95% 都关 → 补 50%。
+    for (const [inner, outer, color, c] of [
+      ["q90", "q975", COLORS.zinc300, " b80 g80"],
+      ["q10", "q025", COLORS.zinc300, " b80 g80"],
+      ["q75", "q90", COLORS.zinc200, " b50 g50"],
+      ["q25", "q10", COLORS.zinc200, " b50 g50"],
+    ] as const) {
+      for (const pts of innerEdgeGaps(row, upTo, inner, outer, M)) parts.push(line(pts, color, c));
+    }
   }
-  parts.push(`<line x1='0' x2='${CARD.w}' y1='${CARD.sepY}' y2='${CARD.sepY}' stroke='${COLORS.ink800}' stroke-width='1'/>`);
+  parts.push(close);
+  // 纵轴刻度：M21 时印三套（对应 M95 / M80 / M50），CSS 只显示一套（§0.5 #6）。
+  // 纵轴刻度。M21：三套刻度全池相同（量程是全池一个值），引用共享的 <symbol>（§0.5 #6，体积）。
+  if (t) {
+    parts.push("<use class='tk95' href='#dist-tk95'/><use class='tk80' href='#dist-tk80'/><use class='tk50' href='#dist-tk50'/>");
+  } else {
+    for (const tk of yTicks(M)) {
+      parts.push(
+        `<text class='dt' x='${CARD.left - 3}' y='${half(yAtSimple(tk.r, M) + 3.5)}' text-anchor='end'>${tk.label}</text>`,
+      );
+    }
+  }
+  // 分隔线与优势色带：每张图都一样（色带是池级的，§5.3）。M21 时引用共享的 <symbol>（体积）。
+  if (t) parts.push("<use href='#dist-band'/>");
+  else parts.push(...bandParts(lowers));
+  // x 轴刻度：每张图都一样。M21 时引用共享的 <symbol>（体积）。
+  if (t) parts.push("<use href='#dist-xt'/>");
+  else for (const xt of xTicks()) parts.push(`<text class='dt' x='${xt.x}' y='${CARD.tickY}' text-anchor='${xt.anchor}'>${xt.h}</text>`);
+  parts.push("</svg>");
+  return parts.join("");
+}
+
+/** 共享刻度 <symbol> 的内容（M21，§0.5 #6）：与 `fanSvg` 里 M95 那一套同样的位置与格式。 */
+export function tickTexts(M: number): { y: number; label: string }[] {
+  return yTicks(M).map((tk) => ({ y: half(yAtSimple(tk.r, M) + 3.5), label: tk.label }));
+}
+
+/** x 轴刻度（1、5、10、20、30）：位置与对齐（§5.2）。 */
+export function xTicks(): { h: number; x: number; anchor: "start" | "middle" | "end" }[] {
+  return [1, 5, 10, 20, 30].map((h) => ({ h, x: half(xAt(h)), anchor: h === 1 ? "start" : h === 30 ? "end" : "middle" }));
+}
+
+/** 分隔线 + 优势色带（10 段）+ h = 1、2 的点纹：每张小图相同（§5.3、§7）。 */
+export function bandParts(lowers: number[]): string[] {
+  const out = [`<line x1='0' x2='${CARD.w}' y1='${CARD.sepY}' y2='${CARD.sepY}' stroke='${COLORS.ink800}' stroke-width='1'/>`];
   for (const [a, b, lo] of bandGroups(lowers)) {
-    parts.push(`<rect x='${half(a)}' y='${CARD.bandY}' width='${half(b) - half(a)}' height='${CARD.bandH}' fill='${bandColor(bandParam(lo))}'/>`);
+    out.push(`<rect x='${half(a)}' y='${CARD.bandY}' width='${half(b) - half(a)}' height='${CARD.bandH}' fill='${bandColor(bandParam(lo))}'/>`);
   }
   for (const h of [1, 2]) {
     const [a, b] = bandSegment(h);
-    parts.push(`<rect x='${a}' y='${CARD.bandY}' width='${b - a}' height='${CARD.bandH}' fill='url(#dist-dots)'/>`);
+    out.push(`<rect x='${a}' y='${CARD.bandY}' width='${b - a}' height='${CARD.bandH}' fill='url(#dist-dots)'/>`);
   }
-  for (const h of [1, 5, 10, 20, 30]) {
-    const anchor = h === 1 ? "start" : h === 30 ? "end" : "middle";
-    parts.push(`<text class='dt' x='${half(xAt(h))}' y='${CARD.tickY}' text-anchor='${anchor}'>${h}</text>`);
-  }
-  parts.push("</svg>");
-  return parts.join("");
+  return out;
 }
