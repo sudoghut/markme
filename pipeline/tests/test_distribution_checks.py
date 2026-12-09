@@ -162,3 +162,25 @@ def test_fetch_failed() -> None:
     s = _sessions(60)
     raw = _raw(s, symbol="BBB")
     assert _call(raw, s, db_close=1.0).status == "fetch_failed"
+
+
+def test_bad_adjclose_caught() -> None:
+    """一根 AdjClose 错了 100 倍：区间检查把自己的复权收盘算进基准会放过它，复权序列检查要拦住。"""
+    s = _sessions(60)
+    raw = _raw(s)
+    raw.loc[30, "adj_close"] = float(raw["adj_close"].iloc[30]) / 100.0
+    r = _call(raw, s)
+    assert r.status == "bad_bar"
+    assert "复权" in r.detail
+
+
+def test_dividend_step_within_tolerance_is_fine() -> None:
+    s = _sessions(60)
+    assert _call(_raw(s), s).status == "ok"  # _raw 里有一次 1% 的除息
+
+
+def test_wrong_dividend_step_caught() -> None:
+    s = _sessions(60)
+    raw = _raw(s)
+    raw.loc[:20, "adj_close"] = raw.loc[:20, "adj_close"] * 0.85  # 一次凭空的 15% 阶跃
+    assert _call(raw, s).status == "bad_bar"

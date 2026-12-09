@@ -50,7 +50,7 @@ join latest on dd.date = latest.d
 left join prices_daily p on p.symbol = dd.symbol and p.date = dd.date
 where dd.status = 'ok' and dd.horizon = 1
   and (p.close is null or p.preliminary
-       or abs(dd.close_used - p.close) > 1e-6 * p.close);
+       or abs(dd.close_used - p.close) > 0.0001 + 1e-6 * p.close);
 
 -- name: 分布管道不得静默停摆 —— 有定稿价格的日子之后 1 个交易日内必须有分布
 --
@@ -68,12 +68,20 @@ select '全员定稿日 ' || target.d::text || ' 之后仍没有分布（最新�
 from target
 where not exists (select 1 from distribution_daily where date >= target.d);
 
--- name: 最新分布日不得有可重试状态的行
+-- name: 最新分布日的启用标的不得有可重试状态的行，也不得完全没有行
 --
 -- 全失败的那一天必须有人看到：行存在不等于分布存在。可重试状态（§2.2）下一跑会重算，
 -- 这条在重算成功之前一直红；一直红就说明数据源出了需要人处理的问题。
+-- 只看启用标的：停用的标的不再重算，它的旧行不该让这条一直红。
 with latest as (select max(date) as d from distribution_daily)
-select symbol || ' ' || date::text || ' ' || status as violation
-from distribution_daily, latest
-where date = latest.d and horizon = 1
-  and status not in ('ok', 'insufficient_history');
+select dd.symbol || ' ' || dd.date::text || ' ' || dd.status as violation
+from distribution_daily dd
+join latest on dd.date = latest.d
+join symbols s on s.symbol = dd.symbol and s.enabled
+where dd.horizon = 1
+  and dd.status not in ('ok', 'insufficient_history')
+union all
+select s.symbol || ' 在最新分布日 ' || latest.d::text || ' 没有行'
+from symbols s cross join latest
+where s.enabled and latest.d is not null
+  and not exists (select 1 from distribution_daily dd where dd.symbol = s.symbol and dd.date = latest.d);

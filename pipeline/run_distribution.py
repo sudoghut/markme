@@ -111,6 +111,14 @@ def rows_for_symbol(
         except (np.linalg.LinAlgError, FloatingPointError, ValueError):
             status = "fit_failed"
             forecasts = {}
+        # 任何一个期限拟合出非有限值，这个标的的 30 个期限一律 fit_failed（§5.5 的三种形态）。
+        for fc in forecasts.values():
+            if fc.status == "ok":
+                vals = [*fc.stored_quantiles("y"), fc.sigma, *(fc.touch or {}).values()]
+                if not all(np.isfinite(v) for v in vals):
+                    status = "fit_failed"
+                    forecasts = {}
+                    break
     rows: list[dict[str, Any]] = []
     for h in HORIZONS:
         fc = forecasts.get(h)

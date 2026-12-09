@@ -68,6 +68,13 @@ def anchor_date(final_dates: list[date], preliminary_dates: list[date]) -> date 
 MAX_HL_RATIO = 1.5
 #: 复权后的 L* / H* 与前后两日复权收盘的比较倍数。
 MAX_EXTREME_FACTOR = 2.0
+#: 相邻两行复权因子 f = AdjClose / Close 的最大变化
+#: （分红让更早的行乘上更小的因子，单次远小于 10%）。
+MAX_FACTOR_STEP = 0.10
+#: 复权收盘的最大日间跳变（与价格管道对原始收盘的阈值相同）。
+MAX_ADJ_JUMP = 0.50
+#: f 被认为「下降」的容差：供应商的复权价只稳定到 float32（create-project.md §3.0），不是 0。
+_F_TOL = 1e-6
 
 
 def range_issues(g: pd.DataFrame) -> list[str]:
@@ -95,6 +102,16 @@ def range_issues(g: pd.DataFrame) -> list[str]:
         out.append(f"低点离谱 {int(bad_lo.sum())} 行，首个 {d[int(np.argmax(bad_lo))]}")
     if bool(bad_hi.any()):
         out.append(f"高点离谱 {int(bad_hi.sum())} 行，首个 {d[int(np.argmax(bad_hi))]}")
+    # 复权序列本身：f 随时间不减、相邻变化 ≤ 10%；C* 日间跳变 ≤ 50%。上面的比较把自己的
+    # 复权收盘也算进基准，一根 AdjClose 错了 100 倍的行会同时拉低基准而通过。
+    if len(f) > 1:
+        step = f[1:] / f[:-1]
+        bad_f = (step < 1.0 - _F_TOL) | (step - 1.0 > MAX_FACTOR_STEP)
+        if bool(bad_f.any()):
+            out.append(f"复权因子不连续 {int(bad_f.sum())} 处，首个 {d[int(np.argmax(bad_f)) + 1]}")
+        jump = np.abs(a[1:] / a[:-1] - 1.0) > MAX_ADJ_JUMP
+        if bool(jump.any()):
+            out.append(f"复权收盘跳变 {int(jump.sum())} 处，首个 {d[int(np.argmax(jump)) + 1]}")
     return out
 
 
@@ -155,10 +172,11 @@ def prepare_window(
         return WindowResult("bad_bar", None, None, "；".join(issues))
 
     # 规则 3：D 日的收盘价必须与页面上那个定稿收盘价对得上。
-    # prices_daily.close 是 numeric(14,4)：先按同样的精度取整再比，否则低价股的末位取整
-    # 本身就超过 1e-6 的相对容差。
+    # prices_daily.close 是 numeric(14,4)：允许一个最小价格单位的差（两边舍入规则不同），
+    # 再加相对容差。
     close_d = round(float(g["close"].iloc[-1]), _PRICE_SCALE)
-    if db_close is None or not np.isclose(close_d, db_close, rtol=close_rtol, atol=0.0):
+    tol = 10.0**-_PRICE_SCALE + close_rtol * abs(db_close or 0.0)
+    if db_close is None or abs(close_d - db_close) > tol:
         return WindowResult(
             "source_mismatch",
             None,
