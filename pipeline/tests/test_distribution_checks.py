@@ -230,13 +230,21 @@ def test_flat_bar_older_than_recent_window_is_accepted() -> None:
     assert _call(raw, s).status == "ok"
 
 
-def test_unadjusted_two_for_one_split_caught() -> None:
-    """供应商漏调的 2:1 拆股：Close 与 AdjClose 同时减半（f 不变），简单收益恰好 −50%。"""
+def test_unadjusted_three_for_one_split_caught() -> None:
+    """供应商漏调的 3:1 拆股：Close 与 AdjClose 同时变成 1/3（f 不变），|ln| ≈ 1.1 ≥ ln 2。"""
     s = _sessions(60)
     raw = _raw(s)
     cols = ["open", "high", "low", "close", "adj_close"]
-    # 拆股那天本身 +1%：简单收益 −49.5%，在「≤ 50%」之内；对数比 |ln 0.505| ≈ 0.68 > ln 1.5。
-    k = 0.505 * float(raw["close"].iloc[39]) / float(raw["close"].iloc[40])
+    raw.loc[40:, cols] = raw.loc[40:, cols] / 3.0
+    assert _call(raw, s).status == "bad_bar"
+
+
+def test_real_earnings_crash_passes() -> None:
+    """NFLX 2022-04-20 那样的真实财报日 −35%（|ln| ≈ 0.43）不得被拒收（M17 第 14 轮）。"""
+    s = _sessions(60)
+    raw = _raw(s)
+    cols = ["open", "high", "low", "close", "adj_close"]
+    k = 0.649 * float(raw["close"].iloc[39]) / float(raw["close"].iloc[40])
     raw.loc[40:, cols] = raw.loc[40:, cols] * k
-    r = _call(raw, s)
-    assert r.status == "bad_bar"
+    # 当天的 H/L 跟着收盘一起跳，L* 不低于前后两日复权收盘较小者的一半。
+    assert _call(raw, s).status == "ok"

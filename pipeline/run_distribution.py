@@ -275,8 +275,50 @@ def _revalidate_site() -> str | None:
     return None if rr.status == "ok" else ("；".join(rr.messages) or str(rr.status))
 
 
+def dry_run(symbols: list[str], cfg: DistributionConfig, *, d: date) -> dict[str, str]:
+    """§9 上线步骤 2 的前置条件：对 ``symbols`` 的真实 1,400 根窗口跑一遍 §2.4 的全部窗口检查。
+
+    **只读、不连库、不写任何东西**。没有库，所以规则 3 的收盘对账
+    用抓到的收盘价自己对自己（恒通过）；
+    其余检查（日历相等、平盘、区间、复权序列、空值）都照常。返回 ``{symbol: status（含说明）}``。
+    """
+    sessions = sessions_until(load_calendar(), d, cfg.lookback_bars)
+    raw = yfinance_frame(symbols, sessions[0], d)
+    out: dict[str, str] = {}
+    for sym in symbols:
+        g = raw[(raw["symbol"] == sym) & (raw["date"] == d)]
+        own = round(float(g["close"].iloc[0]), 4) if not g.empty else None
+        w = prepare_window(
+            raw,
+            sym,
+            d=d,
+            sessions=sessions,
+            db_close=own,
+            close_rtol=cfg.close_rtol,
+            short_history=sym in cfg.short_history,
+        )
+        out[sym] = w.status + (f"（{w.detail}）" if w.detail else "")
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
-    del argv
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args[:1] == ["--dry-run"]:
+        # 用法：python -m pipeline.run_distribution --dry-run [YYYY-MM-DD]
+        cfg = load_distribution_config()
+        symbols = [s.symbol for s in load_config().universe.symbols if s.enabled]
+        d = date.fromisoformat(args[1]) if len(args) > 1 else None
+        if d is None:
+            cal_days = sessions_until(
+                load_calendar(), datetime.now(tz=ET).date() - timedelta(days=1), 1
+            )
+            d = cal_days[-1]
+        result = dry_run(symbols, cfg, d=d)
+        for sym, st in result.items():
+            sys.stdout.write(f"{sym}: {st}\n")
+        return (
+            0 if all(v.startswith(("ok", "insufficient_history")) for v in result.values()) else 1
+        )
     dsn = os.environ.get("MARKME_DB_URL")
     if not dsn:
         sys.stderr.write("缺少 MARKME_DB_URL\n")
