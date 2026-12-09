@@ -57,7 +57,7 @@ export function DistRangeCell({ q, L }: { q: Quantiles | null; L: number | null 
     // 数字在上、条在下（§4.2 的 M19 实测：并排放会把全池表格撑出 1104px 的容器）。
     <span className="inline-flex flex-col items-center gap-1">
       {/* 一行四个数，按位置读：外侧 95%（取整、zinc-400），内侧 80%（一位小数、zinc-200）。表头第二行写明「内 80% · 外 95%」。 */}
-      <span className="dist-nums num text-xs leading-4" aria-hidden="true">
+      <span className="dist-nums num text-xs leading-4" aria-hidden="true" title={text}>
         <span className="text-zinc-400">{cellNum(q.q025, 0)}</span>
         <span className="text-zinc-200">{cellNum(q.q10)}</span>
         <span className="text-zinc-200">{cellNum(q.q90)}</span>

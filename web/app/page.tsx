@@ -331,7 +331,8 @@ function buildDistColumn(
  * 视图可能带出 D 算完后才停用的标的（§8），灰框标的的行也不承载区间。
  */
 function shownSpecHashes(distRows: DistRow[], rows: Row[]): string[] {
-  const pool = new Set(rows.map((r) => r.symbol));
+  // 与小图的 `shown` 同一组：全池表格里是「数据缺失」的行画成灰框，不承载区间。
+  const pool = new Set(rows.filter((r) => r.metrics !== null).map((r) => r.symbol));
   return distRows.filter((r) => pool.has(r.symbol) && okPrefix(r) > 0).map((r) => r.spec_hash);
 }
 

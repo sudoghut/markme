@@ -35,7 +35,7 @@ export type Row = {
 /** 收益分布列的整列状态（§4.5）。`null` = `hidden`，这一列不出现。 */
 export type DistColumn = {
   mode: "ok" | "unavailable";
-  /** 尺子半宽 L（对数）；没有 ok 行时为 `null`。 */
+  /** 尺子半宽（简单收益，对称线性尺，§4.2 M20）；没有 ok 行时为 `null`。 */
   L: number | null;
   subline: string;
   titleExtra: string;
@@ -219,7 +219,7 @@ export function PoolTable({
       {/* 有分布列时整表收紧左右内边距（`.dense`，globals.css）：否则 10 列放不进 1104px（§4.2 的 M19 实测）。 */}
       <table className={`w-full min-w-[56rem] border-collapse text-sm ${dist ? "dense" : ""}`}>
         <caption className="sr-only">
-          {`全池速览：每只标的的最新价、20 日动量、距 EMA60、RSI(14)、β、年化 α${dist ? "、10 日 80% 收益区间" : ""} 与最近事件`}
+          {`全池速览：每只标的的最新价、20 日动量、距 EMA60、RSI(14)、β、年化 α${dist ? "、10 日收益区间（80% 与 95%）" : ""} 与最近事件`}
           {dist ? `。${dist.caption}` : ""}
         </caption>
         <thead>

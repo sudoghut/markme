@@ -233,7 +233,7 @@ export function yRange(rows: DistRow[]): number | null {
       m = Math.max(m, reach(q));
     }
   }
-  if (!any) return null;
+  if (!any || !Number.isFinite(m)) return null;
   const raw = m * 1.1;
   const step = raw > 1 ? 0.2 : 0.1;
   return Math.max(0.1, Math.ceil(raw / step - 1e-9) * step);

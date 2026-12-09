@@ -5,6 +5,12 @@
 import { distribution as distCfg, evidence } from "@/lib/config";
 import { COLORS, DRIFT_NOTES, DRIFT_REMOVED_SPEC } from "@/lib/distribution";
 
+/**
+ * 方法论页没有「正在展示的行」，用配置的 spec_hash 代表现在跑的模型（§4.2、§6.1）：
+ * 它与开始写 v2 行的是同一个管道 PR，所以前端先上线时这里仍按含漂移的模型说话。
+ */
+const DRIFT_REMOVED = distCfg.spec_hash === DRIFT_REMOVED_SPEC;
+
 const W = 320;
 const H = 150;
 const PAD = { left: 40, right: 8, top: 8, bottom: 22 };
@@ -78,7 +84,16 @@ export function DistributionMethodology() {
       <p className="mt-2">
         这是<strong>按最近一个全员定稿收盘日的波动状态推出的范围</strong>：每只标的各自的 50% / 80% / 95% 区间，
         期限 1 到 30 个交易日。它<strong>不是</strong>方向预测、<strong>不是</strong>交易信号、<strong>不是</strong>
-        对历史的回测。{DRIFT_NOTES[DRIFT_REMOVED_SPEC]}：分位数是最近 1,260 行标准化收益<strong>减去其均值</strong>后的经验分位数；
+        对历史的回测。
+        {DRIFT_REMOVED ? (
+          <>
+            {DRIFT_NOTES[DRIFT_REMOVED_SPEC]}。分位数是最近 1,260 行标准化收益<strong>减去其均值</strong>后的经验分位数；
+          </>
+        ) : (
+          <>
+            分位数是最近 1,260 行标准化收益的经验分位数，含过去五年的平均漂移，强趋势股的区间会整体偏上（去漂移版本见下）；
+          </>
+        )}
         <span className="num">+35%</span> 与 <span className="num">−26%</span> 在对数上一样大，所以在上下对称的百分比尺子上，
         上沿通常长一些。表格与小图用线性百分比刻度，是为了刻度标签上下对称。
         方向上，留出期 10 日 P(上涨) 的 Brier 技能约为 0（QQQ {pct(skillOf("QQQ"), 2)}、MU {pct(skillOf("MU"), 2)}）
@@ -95,9 +110,10 @@ export function DistributionMethodology() {
       <h3 className="mt-4 text-sm font-medium text-zinc-300">为什么去掉漂移</h3>
       <p className="mt-2">
         经验分位数原本带着过去五年的平均涨幅，强趋势股的区间会整体偏上，读起来像看涨；而留出期上没有测到方向预测力。
-        所以自 2026-12-09 起，模型在取分位数之前减去窗口内标准化收益的均值，路径最高、最低价按路径逐步减去同样的漂移（low-buy T-029）。
+        {DRIFT_REMOVED ? "所以现在的模型" : "所以去漂移版本（low-buy T-029）上线后，模型将"}
+        在取分位数之前减去窗口内标准化收益的均值，路径最高、最低价按路径逐步减去同样的漂移（low-buy T-029）。
         代价：去漂移后模型隐含的上涨概率约为一半，不再与历史上涨的比例一致，下文开盘锚定版本的校准结论不能直接沿用到它。
-        在此之前算出的分布含漂移；按新口径重算之前，页面上的漂移说明会随正在展示的数据切换。
+        主看板上的漂移说明按正在展示的那天的数据选：按新口径重算之前的日期，仍印含漂移的说明。
       </p>
 
       <h3 className="mt-4 text-sm font-medium text-zinc-300">怎么算的</h3>
