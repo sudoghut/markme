@@ -274,3 +274,4 @@ Review 闸门产出的 nice-to-have：**不阻塞当前里程碑，但也不该�
 - 拆股生效日是 D+1 时，Yahoo 上午就按拆股调整了 D 的 `Close`，而 `prices_daily.close` 要等 D+1 晚间才重写：上午复核记 `source_mismatch`、不覆盖晚间的行（数据不错），workflow 从上午红到 D+1 算出（响亮的误报；候选：复核时遇到 `symbol_events` 里 D+1 的拆股就跳过收盘价对账）。
 - 交易所临时休市若 `pandas_market_calendars` 尚未收录，17 只全部记 `missing_session`（响亮；daily 的会话同步同样受影响，升级日历包即可）。
 - 闸门 B 第 5 跑的 minor（M18/M19 实现时落实）：§2.2/§8 写明「按交易日历算出的抓取起止日期」怎么传给 `yfinance_frame`，并确认 AdjClose 缺失行被日期集合检查识别为缺口；§5.2 写明三层区间分别是 `q25–q75`、`q10–q90`、`q025–q975`；§6.1 规定方法论技能曲线的 y 轴范围与百分比刻度。
+- `codex exec` 会自动加载工作目录里的 `AGENTS.md` 作为它自己的指令，于是闸门 B 屡屡变成「调度者」（M17、M18 都撞上）。M18 的做法是在本地克隆里只把工作区的 `AGENTS.md`/`CLAUDE.md` 改名再跑；值得写进 `skills/review-gate/SKILL.md`（改 skill 会重新武装闸门，单独一个小里程碑做）。
