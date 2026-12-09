@@ -94,12 +94,7 @@ select dd.symbol,
        array_agg(round(dd.q75::numeric, 4)  order by dd.horizon)  as q75,
        array_agg(round(dd.q90::numeric, 4)  order by dd.horizon)  as q90,
        array_agg(round(dd.q975::numeric, 4) order by dd.horizon)  as q975,
-       -- 10 日（config/distribution.yaml 的 table_horizon）的标量；改 table_horizon 要跟一个迁移。
-       -- 不提供 q50（不出方向，§0.1）；q05 / q95 前端用不到。
-       max(round(dd.p_touch_up5::numeric, 4))  filter (where dd.horizon = 10) as p_touch_up5_10,
-       max(round(dd.p_touch_up10::numeric, 4)) filter (where dd.horizon = 10) as p_touch_up10_10,
-       max(round(dd.p_touch_dn5::numeric, 4))  filter (where dd.horizon = 10) as p_touch_dn5_10,
-       max(round(dd.p_touch_dn10::numeric, 4)) filter (where dd.horizon = 10) as p_touch_dn10_10,
+       -- 不提供 q50 与触及概率（不出方向，§0.1、§5.4）；q05 / q95 前端用不到。表里照存。
        min(dd.close_used)                                          as close_used,
        min(dd.spec_hash)                                           as spec_hash
 from distribution_daily dd, latest

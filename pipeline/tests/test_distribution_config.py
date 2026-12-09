@@ -64,14 +64,20 @@ def test_distribution_invariants_not_in_keepalive_file() -> None:
     assert "distribution_daily" not in INVARIANTS_SQL.read_text(encoding="utf-8")
 
 
-def test_view_hardcodes_table_horizon() -> None:
-    """v_distribution_latest 里 10 日的标量列写死了 10；改 table_horizon 必须跟一个迁移。"""
+def test_view_omits_direction_fields() -> None:
+    """v_distribution_latest 不提供 q50 与触及概率（§0.1、§5.4）：前端读不到，就画不出方向读数。"""
     sql = (
         Path(__file__).resolve().parents[2]
         / "supabase"
         / "migrations"
         / "0005_return_distribution.sql"
     ).read_text(encoding="utf-8")
-    h = load_distribution_config().table_horizon
-    assert f"filter (where dd.horizon = {h}) as p_touch_up5_{h}" in sql
-    assert "q50_" not in sql
+    view = sql.split("create view v_distribution_latest", 1)
+    assert len(view) == 2
+    body = view[1].split(";", 1)[0]
+    # 去掉 SQL 注释再断言：注释里解释「不提供 q50」，断言不能命中解释文字。
+    body = "
+".join(line.split("--", 1)[0] for line in body.splitlines())
+    assert "q975" in body  # 作用域确实是视图的选择列表
+    for col in ("q50", "q05", "q95", "p_touch"):
+        assert col not in body, col
