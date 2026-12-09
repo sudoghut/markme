@@ -350,3 +350,73 @@ def test_no_terminal_result_writes_nothing(monkeypatch: Any) -> None:
     )
     assert set(rep.statuses.values()) == {"missing_session"}
     assert written == [] and rep.exit_code == 1
+
+
+# ---------------------------------------------------------------------------
+# M20（§0.4 #7）：手动触发把 D 固定为某个旧日期，按新口径重算
+# ---------------------------------------------------------------------------
+
+
+def test_fixed_date_recomputes_that_day(monkeypatch: Any) -> None:
+    s = _sessions(1401)
+    raw = _raw(s, "AAA", 1)
+    old, latest = s[-2], s[-1]
+    closes = {
+        "AAA": round(float(raw[(raw.symbol == "AAA") & (raw.date == old)]["close"].iloc[0]), 4)
+    }
+    written = _patch(
+        monkeypatch, flags=[(latest, False), (old, False)], closes=closes, done=set(), sessions=s
+    )
+    monkeypatch.setattr(R, "sessions_until", lambda cal, d, n: [x for x in s if x <= d][-n:])
+    ends: list[date] = []
+
+    def fetch(syms: list[str], a: date, b: date) -> pd.DataFrame:
+        ends.append(b)
+        return raw[raw.date <= b]
+
+    rep = _run(
+        None,
+        _cfg(1400),
+        ["AAA"],
+        today=latest,
+        calendar=None,
+        fetch=fetch,
+        budget=_Budget(),
+        fixed_date=old,
+    )
+    assert rep.day == old and ends == [old]
+    assert rep.exit_code == 0 and rep.statuses == {"AAA": "ok"}
+    assert {r["date"] for r in written[0]} == {old}
+
+
+def test_fixed_date_must_be_a_final_day_not_after_d(monkeypatch: Any) -> None:
+    import pytest
+
+    s = _sessions(1400)
+    latest, prelim_day = s[-2], s[-1]
+    _patch(
+        monkeypatch,
+        flags=[(prelim_day, True), (latest, False), (s[-3], False)],
+        closes={},
+        done=set(),
+        sessions=s,
+    )
+    for bad in (prelim_day, s[-10]):  # 临时价那天、近 30 天的标志里没有的那天
+        with pytest.raises(ValueError):
+            _run(
+                None,
+                _cfg(1400),
+                ["AAA"],
+                today=prelim_day,
+                calendar=None,
+                fetch=lambda *a: None,
+                budget=_Budget(),
+                fixed_date=bad,
+            )
+
+
+def test_main_rejects_malformed_date(monkeypatch: Any) -> None:
+    monkeypatch.setenv("MARKME_DB_URL", "postgresql://invalid")
+    for bad in ("2026-12-8", "2026/12/08", "yesterday", "2026-13-01"):
+        monkeypatch.setenv("DISTRIBUTION_DATE", bad)
+        assert R.main([]) == 1

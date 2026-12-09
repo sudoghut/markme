@@ -18,7 +18,7 @@ table_horizon: 10
 
 # low-buy 等价夹具的 spec_hash（§3.2）。**照抄** pipeline/tests/fixtures/close_anchor/expected.json，
 # 不自己算；test_distribution_config.py 断言两处相同。写进每一行分布结果。
-spec_hash: "0b1302dfe2ea5328b32249faaad1895d5087eaf3326a3ca3571de2dc74e7c034"
+spec_hash: "603bcf16050bc22014dd030ab0dfccd23efb8acaf8240d2d03da0e178d16f91c"
 
 # §2.4 规则 4：历史比 1,400 个交易日短（上市晚于窗口起点）的标的必须在这里登记，
 # 才会按 insufficient_history 处理；没登记的一律按缺口记 missing_session（可重试）。

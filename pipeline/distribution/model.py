@@ -17,9 +17,15 @@ markme **自己的实现**，不 import low-buy（AGENTS.md「独立性」）。
 * 目标 ``y_h[j] = ln(C*[j+h] / C*[j])``；方差目标 ``RV_h[j] = Σ v[j+1..j+h]``，下限 1e-8；
   路径极值 ``U_h[j] = ln(max H*[j+1..j+h] / C*[j])``、``D_h[j] = ln(min L*[j+1..j+h] / C*[j])``。
 * 可用训练行：``j + h ≤ t``，且以上各量全部有限。HAR：最近 750 行 OLS + Duan 涂抹；
-  分位数：最近 1,260 行上 ``y_h / σ̂`` 的经验分位数（99 个水平，numpy 线性法）× t 日 σ；
+  分位数：最近 1,260 行上 ``z = y_h / σ̂`` 的经验分位数（99 个水平，numpy 线性法）× t 日 σ；
   窗口内每行的 ``σ̂`` 都用 **t 日**拟合出的系数与涂抹因子。
-* 触及概率：分位数之间线性插值 τ；阈值在分位数范围之外取 0 或 1。
+* **去漂移（M20，low-buy T-029 的 formula_version 2）**：``m = mean(z)``（只由 ``y_h`` 算）；
+  ``y`` 用 ``z − m``；路径极值按路径**逐步**去漂移：``μ_j = m·σ̂_j / h``，
+  ``U'_h[j] = max_{k=1..h} [ln(H*[j+k]/C*[j]) − k·μ_j]``、
+  ``D'_h[j] = min_{k=1..h} [ln(L*[j+k]/C*[j]) − k·μ_j]``，
+  再除以 ``σ̂_j`` 取分位数（不是整段平移 —— 那样触及概率会偏空）。逐行 ``U' ≥ y' ≥ D'``。
+* 触及概率：用去漂移后的 ``U'`` / ``D'`` 分位数，分位数之间线性插值 τ；
+  阈值在分位数范围之外取 0 或 1。
 """
 
 from __future__ import annotations
@@ -31,7 +37,9 @@ import numpy as np
 import pandas as pd
 
 __all__ = [
+    "DRIFT",
     "FIT_W",
+    "FORMULA_VERSION",
     "HORIZONS",
     "MIN_BARS",
     "STORE_LEVELS",
@@ -40,6 +48,7 @@ __all__ = [
     "Z_W",
     "Forecast",
     "Prepared",
+    "detrended_extremes",
     "forecast_all",
     "forecast_at",
     "prepare",
@@ -49,6 +58,9 @@ __all__ = [
 TAUS = np.round(np.arange(1, 100) / 100.0, 2)
 STORE_LEVELS: tuple[float, ...] = (0.025, 0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95, 0.975)
 HORIZONS: tuple[int, ...] = tuple(range(1, 31))
+#: 规格版本与漂移处理（M20 / low-buy T-029），测试断言与夹具 ``spec`` 相同。
+FORMULA_VERSION = 2
+DRIFT = "demeaned-path-linear"
 FIT_W = 750
 Z_W = 1260
 V_FLOOR = 1e-9
@@ -145,6 +157,20 @@ def _p_le(x: float, q: np.ndarray) -> float:
     return float(np.interp(x, q, TAUS))
 
 
+def detrended_extremes(
+    p: Prepared, h: int, rows: np.ndarray, mu: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """给定行的 ``U'_h``、``D'_h``：``ln(价 / C*[j])`` 在路径第 k 步减去 ``k·μ_j`` 之后的极值。"""
+    k = np.arange(1, h + 1)
+    idx = rows[:, None] + k[None, :]
+    base = np.log(p.cs[rows])[:, None]
+    ramp = mu[:, None] * k[None, :]
+    return (
+        (np.log(p.hs[idx]) - base - ramp).max(axis=1),
+        (np.log(p.ls[idx]) - base - ramp).min(axis=1),
+    )
+
+
 def forecast_at(p: Prepared, t: int, h: int) -> Forecast:
     """t 日收盘起、h 个交易日的收盘对收盘对数收益的分布。"""
     y, rv, up, dn = targets(p, h)
@@ -165,8 +191,13 @@ def forecast_at(p: Prepared, t: int, h: int) -> Forecast:
     smear = float(np.mean(np.exp(yf - p.X[fr] @ beta)))
     sigma = float(np.sqrt(np.exp(p.X[t] @ beta) * smear))
     sz = np.sqrt(np.exp(p.X[zr] @ beta) * smear)
+    # 去漂移（M20 / T-029）：收益减去窗口均值 m；路径极值在第 k 步减去 k·m·σ̂/h。
+    z = y[zr] / sz
+    m = float(np.mean(z))
+    ud, dd = detrended_extremes(p, h, zr, m * sz / h)
     q99 = {
-        k: sigma * np.quantile(arr[zr] / sz, TAUS) for k, arr in (("y", y), ("U", up), ("D", dn))
+        k: sigma * np.quantile(arr, TAUS)
+        for k, arr in (("y", z - m), ("U", ud / sz), ("D", dd / sz))
     }
     touch = {
         name: (_p_ge(x, q99[side]) if how == "ge" else _p_le(x, q99[side]))

@@ -69,6 +69,23 @@ def test_spec_constants_match_fixture() -> None:
     for (_, _, x), (_, _, y) in zip(got, spec["touch"], strict=True):
         assert math.isclose(float(x), float(y), rel_tol=1e-15), (x, y)  # type: ignore[arg-type]
     assert spec["har_lags"] == [1, 5, 22]
+    # M20：去漂移（low-buy T-029）。
+    assert spec["formula_version"] == M.FORMULA_VERSION
+    assert spec["drift"] == M.DRIFT
+
+
+def test_path_extremes_detrended_along_path() -> None:
+    """路径极值在第 k 步减去 k·μ_j（不是整段平移），用朴素循环对照。"""
+    p = M.prepare(_input())
+    rows = np.array([100, 500, 900])
+    mu = np.array([0.001, -0.002, 0.0005])
+    h = 7
+    up, dn = M.detrended_extremes(p, h, rows, mu)
+    for i, (j, u) in enumerate(zip(rows, mu, strict=True)):
+        hi = [math.log(p.hs[j + k] / p.cs[j]) - k * u for k in range(1, h + 1)]
+        lo = [math.log(p.ls[j + k] / p.cs[j]) - k * u for k in range(1, h + 1)]
+        assert math.isclose(up[i], max(hi), rel_tol=0, abs_tol=1e-12)
+        assert math.isclose(dn[i], min(lo), rel_tol=0, abs_tol=1e-12)
 
 
 @pytest.mark.parametrize("case", ["full", "shortest", "one_short"])

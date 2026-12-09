@@ -177,14 +177,26 @@ def run_distribution(
     revalidate: Callable[[], str | None] | None = None,
     now: datetime | None = None,
     vendor_deadline: time | None = None,
+    fixed_date: date | None = None,
 ) -> DistributionReport:
-    """跑一次。``fetch``、``calendar``、``today`` 可注入 —— 测试不连网、不看真实时钟。"""
+    """跑一次。``fetch``、``calendar``、``today`` 可注入 —— 测试不连网、不看真实时钟。
+
+    ``fixed_date``（M20，§0.4 #7）：手动触发时把 D 固定为那一天，用来按新口径重算旧日期。
+    它必须是近 30 天里的**全员定稿日**、且不晚于规则 1 的 D；否则抛 ``ValueError``（进程非零退出）。
+    其余规则（供应商结算时刻、次日复核、终态幂等、收盘对账）照旧。
+    """
     report = DistributionReport()
     flags = price_date_flags(conn, today - timedelta(days=30))
-    d = anchor_date([dt for dt, _ in flags], [dt for dt, prelim in flags if prelim])
+    prelim = {dt for dt, p in flags if p}
+    d = anchor_date([dt for dt, _ in flags], list(prelim))
     if d is None:
         report.skipped = "近 30 天没有全员定稿的价格日期"
         return report
+    if fixed_date is not None:
+        finals = {dt for dt, _ in flags} - prelim
+        if fixed_date not in finals or fixed_date > d:
+            raise ValueError(f"指定的日期 {fixed_date} 不是近 30 天里不晚于 {d} 的全员定稿日")
+        d = fixed_date
     report.day = d
     # §2.4 规则 1 的时间条件：D 当晚供应商结算完（vendor_deadline_et）之前不算 D。
     # daily 在收盘后 final_settle_minutes 就定稿，而 Yahoo 约 22:15 ET 才结算完 O/H；在那之前抓到的
@@ -361,6 +373,17 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     cfg = load_distribution_config()
     symbols = [s.symbol for s in load_config().universe.symbols if s.enabled]
+    # M20（§0.4 #7）：workflow_dispatch 的可选输入 date 经 env 传入（§8.3：不在 run: 里内插）。
+    raw_date = os.environ.get("DISTRIBUTION_DATE", "").strip()
+    fixed: date | None = None
+    if raw_date:
+        try:
+            if len(raw_date) != 10:
+                raise ValueError(raw_date)
+            fixed = date.fromisoformat(raw_date)
+        except ValueError:
+            sys.stderr.write(f"DISTRIBUTION_DATE 不是 YYYY-MM-DD：{raw_date!r}\n")
+            return 1
     now = datetime.now(tz=ET)
     today = now.date()
     with connect(dsn) as conn:
@@ -374,6 +397,7 @@ def main(argv: list[str] | None = None) -> int:
             revalidate=_revalidate_site,
             now=now,
             vendor_deadline=load_config().app.vendor_deadline_et,
+            fixed_date=fixed,
         )
     sys.stdout.write(f"{'ok' if report.exit_code == 0 else 'failed'}: {report.describe()}\n")
     return report.exit_code
