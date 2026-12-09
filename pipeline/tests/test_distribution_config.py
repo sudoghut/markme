@@ -66,7 +66,7 @@ def test_distribution_data_assertions_stay_in_own_file() -> None:
     看的是 SQL 正文，不只是断言名（换个名字复制一条数据断言进来也会被抓到）。"""
     objs = ("distribution_daily", "v_distribution_latest")
     main = parse_invariants(INVARIANTS_SQL)
-    mentioning = [a for a in main if any(o in a.sql for o in objs)]
+    mentioning = [a for a in main if any(o in a.sql.lower() for o in objs)]
     assert [a.name for a in mentioning] == [
         "必需的授权不得消失 —— anon 的读与 pipeline_writer 的写"
     ]
@@ -75,7 +75,18 @@ def test_distribution_data_assertions_stay_in_own_file() -> None:
     stripped = "\n".join(line.split("--", 1)[0] for line in body.splitlines())  # 去掉注释
     stripped = re.sub(r"has_table_privilege\([^)]*\)", "", stripped)
     stripped = re.sub(r"'[^']*'", "", stripped)
-    assert not any(o in stripped for o in objs), stripped
+    assert not any(o in stripped.lower() for o in objs), stripped
+    # 授权条目确实在（0005 的 6 条 GRANT + writer 无 DELETE 的否定式）
+    for row in (
+        "('anon',            'distribution_daily',    'SELECT')",
+        "('anon',            'v_distribution_latest', 'SELECT')",
+        "('pipeline_writer', 'distribution_daily',    'SELECT')",
+        "('pipeline_writer', 'distribution_daily',    'INSERT')",
+        "('pipeline_writer', 'distribution_daily',    'UPDATE')",
+        "('pipeline_writer', 'v_distribution_latest', 'SELECT')",
+    ):
+        assert row in body, row
+    assert "has_table_privilege('pipeline_writer', 'distribution_daily', 'DELETE')" in body
     assert not ({a.name for a in main} & {a.name for a in parse_invariants(DIST_SQL)})
 
 
@@ -90,7 +101,8 @@ def test_keepalive_runs_distribution_invariants_last() -> None:
     (job,) = wf["jobs"].values()
     last = job["steps"][-1]
     assert "check_invariants --file distribution" in last["run"]
-    assert "!cancelled()" in str(last.get("if", ""))
+    assert last.get("if") == "${{ !cancelled() }}"
+    assert "continue-on-error" not in last
     others = [
         st
         for st in job["steps"][:-1]
