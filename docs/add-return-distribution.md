@@ -33,7 +33,7 @@
    表格里的区间条用对数刻度（简单收益刻度会让宽幅股票「右臂更长」，读成上涨空间，§4.2）。
    注意：分位数是最近 1,260 行标准化收益的**经验分位数**，带着这段时间的平均漂移，强趋势股的
    区间会整体偏上。这不是方向预测（T-025 没测到方向预测力），图例与方法论页都要明说这一句；
-   页面不印中位数，视图也不提供中位数。
+   页面不印中位数，前端读的视图也不提供中位数（基表 `distribution_daily` 与其他事实表一样对 anon 公开只读，`q50` 在那里仍可读到；这是「不展示」，不是保密）。
    low-buy 的 T-025 在 2019–2026 留出期上**没有测到**方向预测力（Brier 技能 ≈ 0），
    T-026 按文献先验未检验方向。
 2. **不展示历史回测。** 区间的可信度用**别处已经测好的结论**来表达（§3），
@@ -76,7 +76,7 @@
 - **最短可用历史 1,312 行**（1,260 + 22 + 30）；
 - **差一行的 1,311 行**：h ≤ 29 为 `ok`，h = 30 为 `insufficient_history`。
 
-因为 markme 对窗口内任何缺失的 OHLC 一律拒收（§2.4 规则 6），「跳过不可用训练行」只会去掉
+因为 markme 对窗口内任何缺失的 OHLC 一律拒收（§2.4 规则 7），「跳过不可用训练行」只会去掉
 `x22` 的预热行，夹具里没有中间缺行的情形。触及概率在分位数范围之外取 0 或 1 的分支，
 数据上不一定都能碰到，由单元测试直接覆盖。
 
@@ -207,7 +207,8 @@ T-025 也没能检验「开盘跳空有用」这一主张（`T1-killed`，未检
 分布管道自己抓数据，就有「它抓到的和页面显示的不是同一天、同一个收盘价」的风险；
 价格管道又每晚先出临时收盘价（M13），次日才定稿。下面几条规则一起解决：
 
-1. **计算日 D = `prices_daily` 里没有任何临时行（`preliminary = true`）的最新日期。**
+1. **计算日 D = `prices_daily` 里**启用标的**（`symbols.enabled`）没有任何临时行（`preliminary = true`）的最新日期。**
+   （只看启用标的：一只在最新一行仍是临时价时被停用的标的，daily 不再定稿它，不该把全池的 D 冻住。）
    任何一只还是临时价，D 就停在前一个全员定稿日。这是有意的全池联动：临时价次日早上就定稿，
    而一只标的长期停在临时价本身就违反现有不变式「历史价格行不得是临时值」，会被单独报警。
    某只标的在 D 日**根本没有价格行**时，它按规则 3 记 `source_mismatch`，不影响其他标的。前端在页面「数据截至」比 D 新时，按 §5.5 显示「以下为 {D} 收盘的分布」（只陈述事实，不断言原因）。
@@ -240,7 +241,7 @@ T-025 也没能检验「开盘跳空有用」这一主张（`T1-killed`，未检
      价格的商，两次除息之间真值不变、算出来却会来回抖（low-buy 夹具 1,399 步里 674 步微降，最大 −8.3e-7）。
      允许 `f[d] ≥ f[d−1] · (1 − ε)`，`ε = 1e-6 + 1e-4 / min(C[d−1], C[d]) + 1e-6 / min(C*[d−1], C*[d])`
      （float32 的底 + 两边各一个最小价格单位的相对量）；一次真实除息让 `f` 上升，不受这个容差影响。
-     单元测试用夹具的 `input.csv` 跑这一条，必须通过（§8）。复权收盘 `C*` 的日间跳变不超过 50%。
+     单元测试用夹具的 `input.csv` 跑这一条，必须通过（§8）。复权收盘 `C*` 的日间跳变按对称的对数比判：`|ln(C*[d]/C*[d−1])| ≤ ln 1.5`（简单收益的「≤ 50%」对下跌不对称，漏调的 2:1 拆股恰好 −50% 会通过）。
      上一条把「自己的复权收盘」算进比较基准，所以一根 AdjClose 错了 100 倍的行会同时拉低基准而通过；
      供应商记错一次股息也会在除息日留下一道凭空的阶跃。这一条就是为这两种情形加的。
      一根坏的 `L = 0.01` 会在约 2.4% 的训练窗口里主宰下尾、持续约五年，这一层就是为它加的。
@@ -685,10 +686,12 @@ Server Component 的输出会在 RSC flight 里再序列化一次，HTML 增量�
   - 视图 `v_distribution_latest` 用 `security_invoker = true`（同 0001 的 `v_strength_enriched`，走基表 RLS）；
     anon 对基表与视图都只有 `select`，`pipeline_writer` 对基表 `select/insert/update`、对视图 `select`；
   - 抓取起点：用交易所日历把「截至 D 的最近 1,400 个交易日」换算成起止日期，再交给 `yfinance_frame`。
-- **新不变式**放在单独的 `supabase/invariants_distribution.sql`，由 distribution workflow 跑，
-  keepalive 不碰：迁移执行前它们会因为表不存在而「执行失败」，放进 keepalive 会让主不变式天天红。
-  上线那个 PR（§9 步骤 3）把它们并进 `invariants.sql`（27 → 33），同时把新表与视图加进
-  授权矩阵（RLS 由现有的「public 下所有表都开 RLS」通用断言覆盖）：
+- **新不变式**放在单独的 `supabase/invariants_distribution.sql`，**始终不并进 `invariants.sql`**：
+  迁移执行前它们会因为表不存在而「执行失败」，放进主文件会让主不变式天天红；上线之后也分开，
+  免得主文件 27 条里任何一条变红都连带分布 workflow 变红（告警互相串扰）。distribution workflow
+  只跑这 6 条；上线那个 PR（§9 步骤 3）让 keepalive 也跑这个文件，同时把新表与视图加进授权矩阵，
+  并补一条否定式断言「`pipeline_writer` 对 `distribution_daily` 没有 DELETE」
+  （RLS 由现有的「public 下所有表都开 RLS」通用断言覆盖）：
   1. 每行分位数单调不减（`q025 ≤ … ≤ q975`）；
   2. `status = 'ok'` ⇔ 分位数、σ、概率全部非 NULL 且有限，概率在 [0, 1] 内；
   3. 同一 `date` 的全部行 `spec_hash` 相同，且每个 `(symbol, date)` 恰有 30 行；
@@ -705,7 +708,8 @@ Server Component 的输出会在 RSC flight 里再序列化一次，HTML 增量�
 - **等价测试** `pipeline/tests/test_distribution_equivalence.py`：读硬拷贝的夹具，
   按 §0.2 的三种情形与容差断言（分位数另加 1e-12 的绝对容差下限，接近 0 的值不至于误报），
   断言 `model.py` 的常数逐项等于夹具的 `spec`，并断言 `config/distribution.yaml` 的
-  `spec_hash` 与夹具、以及 `distribution_evidence.yaml` 里覆盖率块（若存在）的关系符合 §3.2。
+  `spec_hash` 与夹具相同。`distribution_evidence.yaml` 的覆盖率块（若存在）**只校验格式与 `anchor`**，
+  不断言它的 `spec_hash` 与当前相等：模型换了而覆盖率块还是旧的，按 §3.2 是前端退回「未验证」，不是 CI 失败。
 
 ---
 
@@ -725,12 +729,12 @@ M18、M19 可以在 T-028 出结论之前上线：那时区间一律按「未验
 **上线步骤**（照 M16 §7；迁移需要库的 owner 身份，在 Supabase SQL Editor 执行）：
 1. 执行 `0005_return_distribution.sql`，紧接着跑 `invariants.sql`；
 2. 设置仓库变量 `DISTRIBUTION_ENABLED = true`，手动触发一次 `distribution` workflow；
-3. 一个上线 PR：把 `config/distribution.yaml` 的 `enabled` 改为 `true`，同时把 6 条不变式并进
-   `invariants.sql`（删掉 `invariants_distribution.sql`，workflow 改跑主文件），新表与视图加进授权矩阵；
+3. 一个上线 PR：把 `config/distribution.yaml` 的 `enabled` 改为 `true`，让 keepalive 也跑
+   `invariants_distribution.sql`，新表与视图加进授权矩阵（含 writer 无 DELETE 的否定式断言）；
    合并后 Vercel 自动部署；
 4. 刷新首页，表格新列与小图阵列出现。
 
-回滚：先把 `enabled` 与仓库变量设回 `false`、撤代码（包括把并进 `invariants.sql` 的那 6 条撤回），
+回滚：先把 `enabled` 与仓库变量设回 `false`、撤代码（包括 keepalive 对 `invariants_distribution.sql` 的调用与授权矩阵里的新条目），
 **然后**再跑 `0005_rollback.sql`；顺序反过来，keepalive 会因表不存在而红。
 
 ---
