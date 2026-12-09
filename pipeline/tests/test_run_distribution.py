@@ -227,3 +227,9 @@ def test_revalidate_failure_exits_nonzero(monkeypatch: Any) -> None:
     assert calls == [1]
     assert rep.statuses == {"AAA": "ok"} and rep.exit_code == 1
     assert "307" in rep.describe()
+
+
+def test_revalidate_missing_env_is_failure(monkeypatch: Any) -> None:
+    monkeypatch.delenv("SITE_URL", raising=False)
+    monkeypatch.delenv("REVALIDATE_TOKEN", raising=False)
+    assert R._revalidate_site() is not None
