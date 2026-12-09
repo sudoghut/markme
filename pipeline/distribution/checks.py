@@ -101,15 +101,16 @@ def range_issues(g: pd.DataFrame) -> list[str]:
     ls, hs = low * f, h * f
     prev = np.concatenate([[a[0]], a[:-1]])
     nxt = np.concatenate([a[1:], [a[-1]]])
-    lo_ref = np.minimum(prev, nxt)
-    hi_ref = np.maximum(prev, nxt)
+    # 基准把**自己的**复权收盘也算进去（§2.4 规则 5）：真实的单日暴跌、次日反弹不该被拒。
+    lo_ref = np.minimum.reduce([prev, a, nxt])
+    hi_ref = np.maximum.reduce([prev, a, nxt])
     bad_lo = ls < lo_ref / MAX_EXTREME_FACTOR
     bad_hi = hs > hi_ref * MAX_EXTREME_FACTOR
     if bool(bad_lo.any()):
         out.append(f"低点离谱 {int(bad_lo.sum())} 行，首个 {d[int(np.argmax(bad_lo))]}")
     if bool(bad_hi.any()):
         out.append(f"高点离谱 {int(bad_hi.sum())} 行，首个 {d[int(np.argmax(bad_hi))]}")
-    # 复权序列本身：f 随时间不减、相邻变化 ≤ 10%；C* 日间跳变 ≤ 50%。上面的比较把自己的
+    # 复权序列本身：f 随时间不减、相邻变化 ≤ 10%；C* 日间跳变 |ln| < ln 2。上面的比较把自己的
     # 复权收盘也算进基准，一根 AdjClose 错了 100 倍的行会同时拉低基准而通过。
     if len(f) > 1:
         step = f[1:] / f[:-1]
@@ -156,7 +157,7 @@ def prepare_window(
     first = sessions[0]
     g = g[g["date"] >= first].reset_index(drop=True)
 
-    # 规则 6：任一价格列为空。
+    # 规则 7：任一价格列为空。
     if g.empty or bool(g[list(_OHLC)].isna().any().any()):
         return WindowResult("missing_ohlc", None, None, "窗口内有空的 O/H/L/C/AdjClose")
 

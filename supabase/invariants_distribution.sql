@@ -18,7 +18,7 @@ where status = 'ok'
 -- name: distribution_daily 的 ok 行必须全部有限，概率在 [0, 1] 内，sigma 为正
 --
 -- 表上的 CHECK 管住了「ok ⇔ 非空」，但 double precision 允许 'NaN' 与 'Infinity'，
--- 而 NaN 与任何数比较都是假 —— 单调性那条会把它当成「不违规」静默放过。
+-- 而 Postgres 里 NaN 比任何数都大：q975 = NaN 时单调性那条照样通过 —— 这一条显式查 NaN 与无穷。
 select symbol || ' ' || date::text || ' h=' || horizon as violation
 from distribution_daily
 where status = 'ok'
@@ -59,7 +59,9 @@ where dd.status = 'ok' and dd.horizon = 1
 -- invariants.sql 的「管道不得静默停摆」记过这个教训 —— 守卫挂在自己身上，表一空，断言就闭嘴。
 -- 「全员定稿的价格日」：那一天没有任何临时行。取倒数第二个这样的日子，给当晚那一跑留 1 个交易日。
 with final_days as (
-  select date from prices_daily group by date having not bool_or(preliminary)
+  -- 只看启用标的（同 §2.4 规则 1）：停用标的残留的临时行不该让守卫滞后。
+  select p.date from prices_daily p join symbols s on s.symbol = p.symbol and s.enabled
+  group by p.date having not bool_or(p.preliminary)
 ),
 target as (
   select date as d from final_days order by date desc offset 1 limit 1
