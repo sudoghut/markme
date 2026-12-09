@@ -135,14 +135,12 @@ def prepare_window(
     db_close: float | None,
     close_rtol: float,
     short_history: bool = False,
-    db_ohl: tuple[float | None, float | None, float | None] | None = None,
 ) -> WindowResult:
     """把一个标的的抓取结果变成模型的输入窗口，或者给出拒收的状态。
 
     - ``raw``：``pipeline.fetch.yfinance_frame`` 的 tidy 输出（含全部标的）。
     - ``sessions``：交易所日历上截至 D 的最近 N 个交易日（升序，最后一个是 D）。
     - ``db_close``：``prices_daily`` 里这只在 D 日的原始 ``close``；没有这一行则为 ``None``。
-    - ``db_ohl``：``prices_daily`` 里这只在 D 日的原始 ``(open, high, low)``；为空的分量不比。
     - ``short_history``：这只是否登记在 ``config/distribution.yaml`` 的 ``short_history`` 里
       （§2.4 规则 4）。
     """
@@ -205,14 +203,7 @@ def prepare_window(
             close_d,
             f"D 日收盘 抓到 {close_d} 库里 {db_close}",
         )
-    # D 日的 O/H/L 同样对账（同一个容差）：规则 6 只看抓到的这一份，库里那份是第二个来源。
-    if db_ohl is not None:
-        for name, want in zip(("open", "high", "low"), db_ohl, strict=True):
-            if want is None:
-                continue
-            got_v = round(float(g[name].iloc[-1]), _PRICE_SCALE)
-            if abs(got_v - want) > 10.0**-_PRICE_SCALE + close_rtol * abs(want):
-                return WindowResult(
-                    "source_mismatch", None, close_d, f"D 日 {name} 抓到 {got_v} 库里 {want}"
-                )
+    # 不拿 D 日的 O/H/L 与 prices_daily 对账（§2.4 规则 6）：daily 可能在供应商结算前
+    # 就用未结算的 bar 定了稿，库里那份反而可能是旧的。
+    # 结算时差由 run_distribution 的时间条件拦（规则 1）。
     return WindowResult("ok", g[list(_OHLC)].reset_index(drop=True), close_d)

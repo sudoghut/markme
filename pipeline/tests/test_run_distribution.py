@@ -44,7 +44,6 @@ def _patch(
     monkeypatch.setattr(R, "price_date_flags", lambda conn, since: flags)
     monkeypatch.setattr(R, "closes_on", lambda conn, d: closes)
     monkeypatch.setattr(R, "terminal_symbols_for", lambda conn, d, h, syms: done)
-    monkeypatch.setattr(R, "ohl_on", lambda conn, d: {})
     monkeypatch.setattr(R, "sessions_until", lambda cal, d, n: sessions[-n:])
 
     def upsert(conn: Any, rows: list[dict[str, Any]]) -> int:
@@ -251,3 +250,27 @@ def test_all_fetch_failed_writes_nothing(monkeypatch: Any) -> None:
     )
     assert rep.statuses == {"AAA": "fetch_failed", "BBB": "fetch_failed"}
     assert written == [] and rep.exit_code == 1
+
+
+def test_no_d_before_vendor_deadline(monkeypatch: Any) -> None:
+    """§2.4 规则 1：D 当晚 22:30 ET 之前不算 D（Yahoo 还没结算完 O/H）。"""
+    from datetime import datetime, time
+
+    from pipeline.calendar_gate import ET
+
+    s = _sessions(1400)
+    d = s[-1]
+    raw = _raw(s, "AAA", 1)
+    closes = {"AAA": round(float(raw[raw.date == d]["close"].iloc[0]), 4)}
+    written = _patch(monkeypatch, flags=[(d, False)], closes=closes, done=set(), sessions=s)
+    kw: dict[str, Any] = dict(
+        today=d,
+        calendar=None,
+        fetch=lambda syms, a, b: raw,
+        budget=_Budget(),
+        vendor_deadline=time(22, 30),
+    )
+    early = _run(None, _cfg(1400), ["AAA"], now=datetime.combine(d, time(21, 40), tzinfo=ET), **kw)
+    assert early.skipped and early.exit_code == 0 and written == []
+    late = _run(None, _cfg(1400), ["AAA"], now=datetime.combine(d, time(22, 31), tzinfo=ET), **kw)
+    assert not late.skipped and late.statuses == {"AAA": "ok"} and len(written) == 1
