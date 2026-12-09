@@ -13,9 +13,15 @@ import {
   bandPolygon,
   bandSegment,
   cardState,
+  cellNum,
   checkBandBrightness,
   composite,
   coverageUsable,
+  DRIFT_INCLUDED_SPEC,
+  DRIFT_NOTE_NEUTRAL,
+  DRIFT_NOTES,
+  DRIFT_REMOVED_SPEC,
+  driftNote,
   dotCoverage,
   esc,
   fanSvg,
@@ -26,8 +32,8 @@ import {
   quantilesAt,
   rulerHalfWidth,
   rulerPos,
+  symLabel,
   width80,
-  widthText,
   xAt,
   yAt,
   yRange,
@@ -80,17 +86,25 @@ describe("几何（§5.2、§7）", () => {
     assert.ok(Math.abs(w12 - 12.3) < 0.2, String(w12));
   });
 
-  test("纵轴：M 取所有 ok 期限再留 10%；0 在绘图区正中；标签是简单收益", () => {
+  test("纵轴（M20）：简单收益线性刻度，M = 最远一端 × 1.1 向上取整到 10%；0 在正中；标签上下对称", () => {
     const rows = [row("AAA", 0.02), row("BBB", 0.04)];
     const M = yRange(rows)!;
-    assert.ok(Math.abs(M - 1.96 * 0.04 * Math.sqrt(30) * 1.1) < 1e-12);
+    // BBB 30 日 q975 = 1.96·0.04·√30 ≈ 0.429（对数）→ +53.6%；×1.1 ≈ 59% → 60%
+    assert.ok(Math.abs(M - 0.6) < 1e-12, String(M));
     assert.equal(yAt(0, M), CARD.top + CARD.plotH / 2);
-    assert.equal(yAt(M, M), CARD.top);
-    const ticks = yTicks(Math.log(2));
+    assert.ok(Math.abs(yAt(Math.log(1.6), M) - CARD.top) < 1e-9);
+    assert.ok(Math.abs(yAt(Math.log(0.4), M) - (CARD.top + CARD.plotH)) < 1e-9);
     assert.deepEqual(
-      ticks.map((t) => t.label),
-      ["+100%", "+41%", "0%", "−29%", "−50%"],
+      yTicks(M).map((t) => t.label),
+      ["+60%", "+30%", "0%", "−30%", "−60%"],
     );
+  });
+
+  test("纵轴：超过 100% 时取整到 20%，M/2 仍是整数百分比", () => {
+    const M = yRange([row("WIDE", 0.08)])!; // q975 30 日 ≈ 0.859 → +136%；×1.1 ≈ 150% → 160%
+    assert.ok(Math.abs(M - 1.6) < 1e-9, String(M));
+    for (const t of yTicks(M)) assert.match(t.label, /^([+−]\d+|0)%$/);
+    assert.deepEqual(yTicks(M).map((t) => t.label), ["+160%", "+80%", "0%", "−80%", "−160%"]);
   });
 
   test("没有任何 ok 行时不印量程", () => {
@@ -151,18 +165,46 @@ describe("数字（§4.2）", () => {
     assert.equal(pctFromLog(0), "0%");
   });
 
-  test("宽度是简单收益 exp(q90) − exp(q10)，前面带「宽」字", () => {
+  test("排序用的宽度是简单收益 exp(q90) − exp(q10)", () => {
     const q = quantilesAt(row("AAA", 0.02), 10)!;
     assert.ok(Math.abs(width80(q) - (Math.exp(q.q90) - Math.exp(q.q10))) < 1e-15);
-    assert.match(widthText(q), /^宽 \d+\.\d%$/);
   });
 
-  test("尺子：池内 10 日最大 |q025|/|q975|，向上取整到 0.05；没有 ok 行时为 null", () => {
-    const q = quantilesAt(row("AAA", 0.05), 10)!; // q975 ≈ 0.31
-    assert.ok(Math.abs(rulerHalfWidth([q, null])! - 0.35) < 1e-12);
+  test("单元格数字（M20）：简单收益、80% 一位小数、95% 取整、常驻符号、真减号、不带 %", () => {
+    assert.equal(cellNum(Math.log(1.056)), "+5.6");
+    assert.equal(cellNum(Math.log(0.947)), "−5.3");
+    assert.equal(cellNum(Math.log(1.351)), "+35.1");
+    assert.equal(cellNum(0), "0.0");
+    assert.equal(cellNum(Math.log(1.351), 0), "+35");
+    assert.equal(cellNum(Math.log(0.734), 0), "−27");
+  });
+
+  test("尺子（M20）：简单收益的对称线性尺，半宽 = 池内 10 日最远一端向上取整到 5%；没有 ok 行时为 null", () => {
+    const q = quantilesAt(row("AAA", 0.05), 10)!; // q975 ≈ 0.31（对数）→ +36.3%；q025 → −26.7%
+    assert.ok(Math.abs(rulerHalfWidth([q, null])! - 0.4) < 1e-12);
+    assert.equal(symLabel(0.4), "±40%");
     assert.equal(rulerHalfWidth([null, null]), null);
-    assert.equal(rulerPos(0, 0.35), 0.5);
-    assert.equal(rulerPos(-1, 0.35), 0);
+    assert.equal(rulerPos(0, 0.4), 0.5);
+    assert.ok(Math.abs(rulerPos(Math.log(1.2), 0.4) - 0.75) < 1e-12);
+    assert.ok(Math.abs(rulerPos(Math.log(0.8), 0.4) - 0.25) < 1e-12, "±20% 落在离中点相同的距离上");
+    assert.equal(rulerPos(-1, 0.4), 0);
+  });
+});
+
+describe("漂移句（§4.2 M20：按正在展示的行整体选）", () => {
+  test("全部 v2 → 去漂移句；全部 M19 → 旧句；混合或未知 → 中性句", () => {
+    assert.equal(driftNote([DRIFT_REMOVED_SPEC, DRIFT_REMOVED_SPEC]), DRIFT_NOTES[DRIFT_REMOVED_SPEC]);
+    assert.match(driftNote([DRIFT_REMOVED_SPEC]), /^已去除平均漂移/);
+    assert.match(driftNote([DRIFT_INCLUDED_SPEC]), /^区间含过去五年的平均漂移/);
+    assert.equal(driftNote([DRIFT_REMOVED_SPEC, DRIFT_INCLUDED_SPEC]), DRIFT_NOTE_NEUTRAL);
+    assert.equal(driftNote(["f".repeat(64)]), DRIFT_NOTE_NEUTRAL);
+    assert.equal(driftNote([]), DRIFT_NOTE_NEUTRAL);
+  });
+
+  test("句子里固定的 −26% / +35% 是对数 ±0.30 的换算", () => {
+    assert.equal(Math.round(Math.expm1(-0.3) * 100), -26);
+    assert.equal(Math.round(Math.expm1(0.3) * 100), 35);
+    assert.ok(DRIFT_NOTES[DRIFT_REMOVED_SPEC]!.includes("−26% / +35%"));
   });
 });
 

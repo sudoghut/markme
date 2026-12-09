@@ -14,14 +14,14 @@ import { TopThree } from "@/components/TopThree";
 import { EmptyDatabase, PreliminaryBadge, StaleBanner, failClosed } from "@/components/States";
 import { app, distribution as distCfg, evidence, metrics as metricSpecs, strength, universe } from "@/lib/config";
 import {
-  DRIFT_NOTE,
   TABLE_HORIZON,
   cardState,
-  coverageUsable,
   okPrefix,
-  pctFromLog,
   quantilesAt,
+  driftNote,
+  reach,
   rulerHalfWidth,
+  symLabel,
   width80,
   yRange,
   type DistRow,
@@ -268,6 +268,7 @@ export default async function Dashboard({
                 skill={evidence.blocks.skill.by_horizon}
                 orderLabel={`按${orderCol?.label ?? "代码"}${sort.dir === "asc" ? "升序" : "降序"}`}
                 staleD={d !== null && d !== asOf ? d : null}
+                note={driftNote(shownSpecHashes(dist.rows, rows))}
               />
             );
           })()
@@ -305,22 +306,33 @@ function buildDistColumn(
 ): DistColumn {
   if (dist.kind === "hidden") return null;
   if (dist.kind === "unavailable") {
-    return { mode: "unavailable", L: null, subline: "分布暂不可用", titleExtra: DRIFT_NOTE, caption: "收益区间：分布暂不可用" };
+    return { mode: "unavailable", L: null, subline: "分布暂不可用", titleExtra: "", caption: "收益区间：分布暂不可用" };
   }
   const L = rulerHalfWidth(rows.map((r) => r.dist ?? null));
   const d = dist.rows[0]?.date;
   const notes: string[] = [];
-  if (L !== null) notes.push(`尺 ${pctFromLog(-L)} … ${pctFromLog(L)}`);
-  const verified = coverageUsable(
-    evidence.blocks.coverage,
-    distCfg.spec_hash,
-    // 只看当前池内（页面上展示的）标的的行：视图可能带出 D 算完后才停用的标的（§8），它的旧 spec_hash 不该拖累整列。
-    dist.rows.filter((r) => rows.some((x) => x.symbol === r.symbol)).map((r) => r.spec_hash),
-  );
-  if (!verified) notes.push("覆盖率未验证");
+  // M20（§4.2、§4.4）：表头只印对称的尺子与「按 D 收盘」；「未验证」不进字段名，含义在方法论页。
+  if (L !== null) notes.push(`尺 ${symLabel(L)}`, "内 80% · 外 95%");
   if (d && d !== asOf) notes.push(`按 ${d} 收盘`);
   const subline = notes.join(" · ");
-  return { mode: "ok", L, subline, titleExtra: DRIFT_NOTE, caption: `收益区间：${subline}。${DRIFT_NOTE}` };
+  const note = driftNote(shownSpecHashes(dist.rows, rows));
+  const head = subline ? `${subline}。` : "";
+  return {
+    mode: "ok",
+    L,
+    subline,
+    titleExtra: note,
+    caption: `收益区间（简单收益 %；每格四个数：外侧两个是 95% 区间的两端，内侧两个是 80% 区间的两端）：${head}${note}`,
+  };
+}
+
+/**
+ * 正在展示的分布行的 spec_hash（§4.2 按行选句）：只看当前池内、且有 ok 期限的标的 ——
+ * 视图可能带出 D 算完后才停用的标的（§8），灰框标的的行也不承载区间。
+ */
+function shownSpecHashes(distRows: DistRow[], rows: Row[]): string[] {
+  const pool = new Set(rows.map((r) => r.symbol));
+  return distRows.filter((r) => pool.has(r.symbol) && okPrefix(r) > 0).map((r) => r.spec_hash);
 }
 
 /** 决定纵轴量程的那只（§5.2「由 MU 决定」）。 */
@@ -331,7 +343,7 @@ function widestSymbol(rows: DistRow[]): string | null {
     for (let h = 1; h <= okPrefix(r); h++) {
       const q = quantilesAt(r, h);
       if (!q) continue;
-      const v = Math.max(Math.abs(q.q025), Math.abs(q.q975));
+      const v = reach(q);
       if (v > m) {
         m = v;
         best = r.symbol;

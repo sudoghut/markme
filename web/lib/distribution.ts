@@ -6,7 +6,7 @@
  *
  * 口径提醒（§0.1）：
  * - **不出方向**：这里没有任何函数读 `q50` 或触及概率；视图本来也不提供（§8）。
- * - 刻度与条用**对数收益**；印出来的标签与数字用**简单收益**（`exp(x) − 1`）。
+ * - 分位数是**对数收益**；刻度、条与印出来的数一律用**简单收益**（`exp(x) − 1`），刻度上下对称（M20，§0.4）。
  */
 
 // ---------------------------------------------------------------------------
@@ -117,38 +117,72 @@ export function pctFromLog(x: number, digits = 0): string {
   return `${r > 0 ? "+" : MINUS}${body}%`;
 }
 
-/** 80% 区间的宽度（简单收益，`exp(q90) − exp(q10)`），「宽 10.7%」里的那个数（§4.2）。 */
+/** 80% 区间的宽度（简单收益，`exp(q90) − exp(q10)`）：表格按它排序（§4.2、§4.3）。 */
 export function width80(q: Quantiles): number {
   return Math.exp(q.q90) - Math.exp(q.q10);
 }
 
-export function widthText(q: Quantiles): string {
-  return `宽 ${(width80(q) * 100).toFixed(1)}%`;
+/** 表格单元格里的数：简单收益百分数（默认一位小数，95% 两端取整），常驻符号、真减号，**不带 %**（§4.2 M20）。 */
+export function cellNum(x: number, digits = 1): string {
+  const r = Math.expm1(x) * 100;
+  const body = Math.abs(r).toFixed(digits);
+  if (Number(body) === 0) return body;
+  return `${r > 0 ? "+" : MINUS}${body}`;
 }
 
-/** 漂移声明（§0.1 第 1 条），阵列说明、表格 caption、排序链接 title 共用这一句。 */
-export const DRIFT_NOTE = "区间含过去五年的平均漂移，且按百分比印出时上沿天然更长；不对称不是方向预测";
+/** low-buy T-029 夹具（formula_version 2，去漂移）的 spec_hash；管道测试断言它等于 config 的 spec_hash。 */
+export const DRIFT_REMOVED_SPEC = "603bcf16050bc22014dd030ab0dfccd23efb8acaf8240d2d03da0e178d16f91c";
+/** M17–M19 上线时的模型（含漂移）。 */
+export const DRIFT_INCLUDED_SPEC = "0b1302dfe2ea5328b32249faaad1895d5087eaf3326a3ca3571de2dc74e7c034";
+
+/** 漂移句（§4.2「漂移句（M20 定稿）」）：哈希 → 句子。未知哈希不对漂移下任何断言。 */
+export const DRIFT_NOTES: Record<string, string> = {
+  [DRIFT_REMOVED_SPEC]: "已去除平均漂移；上下不对称来自复利（对数上同幅的涨跌印成 −26% / +35%）与分布形状，不是方向预测",
+  [DRIFT_INCLUDED_SPEC]: "区间含过去五年的平均漂移，且按百分比印出时上沿天然更长；不对称不是方向预测",
+};
+export const DRIFT_NOTE_NEUTRAL = "不对称不是方向预测";
+
+/**
+ * 按**正在展示的**分布行整体选漂移句（§4.2）：全部同一个已知哈希 → 那一句；混合或未知 → 中性句。
+ * caption、排序 title、阵列说明各只有一句，所以不逐行选。
+ */
+export function driftNote(specHashes: string[]): string {
+  const set = new Set(specHashes);
+  const h = specHashes[0];
+  if (set.size !== 1 || h === undefined) return DRIFT_NOTE_NEUTRAL;
+  return DRIFT_NOTES[h] ?? DRIFT_NOTE_NEUTRAL;
+}
 
 // ---------------------------------------------------------------------------
-// 表格列：对称对数尺（§4.2）
+// 表格列：对称的简单收益线性尺（§4.2 M20）
 // ---------------------------------------------------------------------------
 
-/** 尺子半宽 L：池内 10 日 `max(|q025|, |q975|)`，向上取整到 0.05 的倍数；没有 ok 行时为 `null`。 */
+/** 一组分位数里离 0 最远的简单收益（`max(1 − exp(q025), exp(q975) − 1)`）。 */
+export function reach(q: Quantiles): number {
+  return Math.max(-Math.expm1(q.q025), Math.expm1(q.q975));
+}
+
+/** 尺子半宽 P（简单收益）：池内 10 日 `reach`，向上取整到 5%；没有 ok 行时为 `null`。 */
 export function rulerHalfWidth(qs: (Quantiles | null)[]): number | null {
   let m = 0;
   let any = false;
   for (const q of qs) {
     if (!q) continue;
     any = true;
-    m = Math.max(m, Math.abs(q.q025), Math.abs(q.q975));
+    m = Math.max(m, reach(q));
   }
   if (!any) return null;
-  return Math.ceil(m / 0.05 - 1e-9) * 0.05;
+  return Math.max(0.05, Math.ceil(m / 0.05 - 1e-9) * 0.05);
 }
 
-/** 尺子上的位置（0..1）：对数值 x 在 [−L, L] 里。 */
-export function rulerPos(x: number, L: number): number {
-  return Math.min(1, Math.max(0, (x + L) / (2 * L)));
+/** 尺子上的位置（0..1）：对数值 x 换成简单收益后在 [−P, P] 里。 */
+export function rulerPos(x: number, P: number): number {
+  return Math.min(1, Math.max(0, (Math.expm1(x) + P) / (2 * P)));
+}
+
+/** 「±40%」这类对称标签（P 是简单收益）。 */
+export function symLabel(P: number): string {
+  return `±${Math.round(P * 100)}%`;
 }
 
 // ---------------------------------------------------------------------------
@@ -183,7 +217,10 @@ export function bandSegment(h: number): [number, number] {
   return [lo, hi];
 }
 
-/** 纵轴量程 M：池内所有 ok 期限 `max(|q025|, |q975|)` 再留 10%；没有 ok 行时为 `null`（§5.2）。 */
+/**
+ * 纵轴量程 M（简单收益，§5.2 M20）：池内所有画出的 ok 期限的 `reach` 再留 10%，向上取整到 10%
+ * （超过 100% 时取整到 20%），所以 `M/2` 总是整数百分比；没有 ok 行时为 `null`。
+ */
 export function yRange(rows: DistRow[]): number | null {
   let m = 0;
   let any = false;
@@ -193,15 +230,23 @@ export function yRange(rows: DistRow[]): number | null {
       const q = quantilesAt(r, h);
       if (!q) continue;
       any = true;
-      m = Math.max(m, Math.abs(q.q025), Math.abs(q.q975));
+      m = Math.max(m, reach(q));
     }
   }
-  return any ? m * 1.1 : null;
+  if (!any) return null;
+  const raw = m * 1.1;
+  const step = raw > 1 ? 0.2 : 0.1;
+  return Math.max(0.1, Math.ceil(raw / step - 1e-9) * step);
 }
 
-/** 对数收益 x 在绘图区里的 y（像素，向上为正）。 */
+/** 简单收益 r 在绘图区里的 y（像素，向上为正；量程 ±M 线性）。 */
+export function yAtSimple(r: number, M: number): number {
+  return CARD.top + (CARD.plotH / 2) * (1 - r / M);
+}
+
+/** 对数收益 x 在绘图区里的 y：先换成简单收益（M20：纵轴是线性百分比）。 */
 export function yAt(x: number, M: number): number {
-  return CARD.top + (CARD.plotH / 2) * (1 - x / M);
+  return yAtSimple(Math.expm1(x), M);
 }
 
 /** 坐标取整到 0.5px（§7）。 */
@@ -209,9 +254,12 @@ export function half(v: number): number {
   return Math.round(v * 2) / 2;
 }
 
-/** 纵轴五个刻度：值（对数）与标签（简单收益）。 */
-export function yTicks(M: number): { x: number; label: string }[] {
-  return [M, M / 2, 0, -M / 2, -M].map((x) => ({ x, label: x === 0 ? "0%" : pctFromLog(x) }));
+/** 纵轴五个刻度：值（简单收益）与成对对称的标签（`+60%` / `−60%`）。 */
+export function yTicks(M: number): { r: number; label: string }[] {
+  return [M, M / 2, 0, -M / 2, -M].map((r) => {
+    const p = Math.round(Math.abs(r) * 100);
+    return { r, label: p === 0 ? "0%" : `${r > 0 ? "+" : MINUS}${p}%` };
+  });
 }
 
 /**
@@ -510,7 +558,7 @@ export function fanSvg(row: DistRow, upTo: number, M: number, lowers: number[], 
   }
   for (const t of yTicks(M)) {
     parts.push(
-      `<text class='dt' x='${CARD.left - 3}' y='${half(yAt(t.x, M) + 3.5)}' text-anchor='end'>${t.label}</text>`,
+      `<text class='dt' x='${CARD.left - 3}' y='${half(yAtSimple(t.r, M) + 3.5)}' text-anchor='end'>${t.label}</text>`,
     );
   }
   parts.push(`<line x1='0' x2='${CARD.w}' y1='${CARD.sepY}' y2='${CARD.sepY}' stroke='${COLORS.ink800}' stroke-width='1'/>`);

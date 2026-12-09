@@ -61,8 +61,8 @@ export function poolColumns(
     const at = curated.findIndex((c) => c.id === "next_event");
     curated.splice(at, 0, {
       id: DIST_COLUMN_ID,
-      label: "10日 80% 区间",
-      sortNote: "按区间宽度排序",
+      label: "10日区间",
+      sortNote: "按 80% 区间宽度排序",
       titleExtra: dist.titleExtra,
       subline: dist.subline,
     });

@@ -3,7 +3,7 @@
  * 研究依据全部来自快照（`config/distribution_evidence.yaml`），每条带 low-buy 的提交哈希。
  */
 import { distribution as distCfg, evidence } from "@/lib/config";
-import { COLORS, DRIFT_NOTE } from "@/lib/distribution";
+import { COLORS, DRIFT_NOTES, DRIFT_REMOVED_SPEC } from "@/lib/distribution";
 
 const W = 320;
 const H = 150;
@@ -78,9 +78,26 @@ export function DistributionMethodology() {
       <p className="mt-2">
         这是<strong>按最近一个全员定稿收盘日的波动状态推出的范围</strong>：每只标的各自的 50% / 80% / 95% 区间，
         期限 1 到 30 个交易日。它<strong>不是</strong>方向预测、<strong>不是</strong>交易信号、<strong>不是</strong>
-        对历史的回测。{DRIFT_NOTE}：分位数是最近 1,260 行标准化收益的经验分位数，强趋势股的区间会整体偏上。
+        对历史的回测。{DRIFT_NOTES[DRIFT_REMOVED_SPEC]}：分位数是最近 1,260 行标准化收益<strong>减去其均值</strong>后的经验分位数；
+        <span className="num">+35%</span> 与 <span className="num">−26%</span> 在对数上一样大，所以在上下对称的百分比尺子上，
+        上沿通常长一些。表格与小图用线性百分比刻度，是为了刻度标签上下对称。
         方向上，留出期 10 日 P(上涨) 的 Brier 技能约为 0（QQQ {pct(skillOf("QQQ"), 2)}、MU {pct(skillOf("MU"), 2)}）
         {src(b.direction.source)}，所以页面不印中位数、不印上下触及概率。
+      </p>
+
+      <h3 className="mt-4 text-sm font-medium text-zinc-300">和历史波动率是什么关系</h3>
+      <p className="mt-2">
+        区间宽度与 20 日、60 日历史波动率<strong>高度相关</strong>：它主要是把「当下的波动」换成「两周后大概率落在哪」的价格范围，
+        不是另一个独立的信号。它比「历史波动率 × 正态分布」多出的部分有三处：波动的均值回归（波动刚冲高的标的，区间可以比
+        近 20 日的波动率所暗示的窄，平静的标的反过来）；厚尾与偏度（区间来自经验分布，不假设正态）；以及 1–30 日的期限结构（小图的扇面）。
+      </p>
+
+      <h3 className="mt-4 text-sm font-medium text-zinc-300">为什么去掉漂移</h3>
+      <p className="mt-2">
+        经验分位数原本带着过去五年的平均涨幅，强趋势股的区间会整体偏上，读起来像看涨；而留出期上没有测到方向预测力。
+        所以自 2026-12-09 起，模型在取分位数之前减去窗口内标准化收益的均值，路径最高、最低价按路径逐步减去同样的漂移（low-buy T-029）。
+        代价：去漂移后模型隐含的上涨概率约为一半，不再与历史上涨的比例一致，下文开盘锚定版本的校准结论不能直接沿用到它。
+        在此之前算出的分布含漂移；按新口径重算之前，页面上的漂移说明会随正在展示的数据切换。
       </p>
 
       <h3 className="mt-4 text-sm font-medium text-zinc-300">怎么算的</h3>
@@ -180,7 +197,8 @@ export function DistributionMethodology() {
           这表示<strong>测不出</strong>，不表示<strong>没有</strong>{src(b.gate.source)}。
         </li>
         <li>
-          <strong>覆盖率未验证</strong>：收盘锚定版本的区间实际命中率还没有单独检验，所以小图的区间外缘一律画虚线。
+          <strong>未验证</strong>：区间还没有在历史上检验过「实际落在区间里的比例」（覆盖率）。收盘锚定、去漂移的版本由
+          low-buy T-028 单独检验；检验之前，小图的区间外缘一律画虚线，主看板的表头不另作标注。
           检验完成后，「没有发现明显偏差」的期限改成实线。
         </li>
       </ul>
