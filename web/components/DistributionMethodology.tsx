@@ -27,12 +27,12 @@ function SkillChart() {
   const first = pts[0]!;
   const crosses = pts.find((p) => p.lo <= 0);
   const summary =
-    `相对历史分布的优势：1 日最大约 ${pct(first.s)}` +
+    `相对历史分布的优势：1 日约 ${pct(first.s)}` +
     (crosses ? `，约 ${crosses.h} 日起置信区间跨 0` : "") +
     `（开发期 2012–2018，描述性，开盘锚定版本）`;
   return (
-    <svg width={W} height={H} role="img" style={{ display: "block" }} className="mt-3">
-      <title>{summary}</title>
+    <svg width={W} height={H} role="img" aria-labelledby="dist-skill-title" style={{ display: "block" }} className="mt-3">
+      <title id="dist-skill-title">{summary}</title>
       <polygon points={band} fill={COLORS.fill80} />
       <line x1={PAD.left} x2={W - PAD.right} y1={y(0)} y2={y(0)} stroke={COLORS.zinc500} strokeWidth="1" />
       <polyline points={line} fill="none" stroke={COLORS.zinc200} strokeWidth="1.5" />
@@ -60,7 +60,7 @@ function SkillChart() {
 export function DistributionMethodology() {
   const b = evidence.blocks;
   const src = (s: { commit: string; file: string }) => (
-    <span className="num text-zinc-500">
+    <span className="num text-zinc-400">
       （low-buy <code>{s.commit}</code> · <code>{s.file}</code>）
     </span>
   );

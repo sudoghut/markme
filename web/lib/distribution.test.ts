@@ -249,7 +249,8 @@ describe("小图 SVG 字符串（§7 体积）", () => {
     const M = yRange([r])!;
     const svg = fanSvg(r, 30, M, Array(30).fill(0.01), "A<B & \"x\"");
     assert.ok(svg.startsWith("<svg") && svg.endsWith("</svg>"));
-    assert.ok(svg.includes("<title>A&lt;B &amp; &quot;x&quot;</title>"));
+    assert.ok(svg.includes(">A&lt;B &amp; &quot;x&quot;</title>"));
+    assert.ok(svg.includes("aria-labelledby='dist-t-A_B'") && svg.includes("<title id='dist-t-A_B'>"));
     assert.ok(!svg.includes("<title>A<B"));
     assert.ok(svg.includes("class='de'"), "外缘用虚线类（globals.css 的 .de）");
     assert.ok(!svg.includes('="'), "属性一律单引号");
