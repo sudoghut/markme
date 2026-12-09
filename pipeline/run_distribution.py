@@ -65,6 +65,8 @@ class DistributionReport:
     statuses: dict[str, str] = field(default_factory=dict)
     details: dict[str, str] = field(default_factory=dict)
     rows: int = 0
+    #: 本跑决定不写行时的说明（整批抓取失败）。
+    skipped_write: str | None = None
     #: 写库后的按需重验证失败时的说明（非空 → 非零退出）。
     revalidate_error: str | None = None
 
@@ -77,6 +79,8 @@ class DistributionReport:
         if self.skipped:
             return f"跳过：{self.skipped}"
         parts = [f"D={self.day}，写入 {self.rows} 行"]
+        if self.skipped_write:
+            parts.append(self.skipped_write)
         if self.revalidate_error:
             parts.append(f"重验证失败：{self.revalidate_error}")
         parts += [
@@ -217,6 +221,11 @@ def run_distribution(
             report.details[sym] = w.detail
         all_rows += rows
 
+    # 整批请求瞬时失败（本跑所有标的都是 fetch_failed）：不写任何行、非零退出，视图停在上一个 D，
+    # 而不是切到一个全灰的新 D（§8「写入」）。
+    if report.statuses and all(st == "fetch_failed" for st in report.statuses.values()):
+        report.skipped_write = "本跑所有标的都是 fetch_failed，不写行"
+        return report
     with data_transaction(conn):
         report.rows = upsert_distribution(conn, all_rows)
     # 事务提交之后才请前端重新生成（§8）：daily 那次重验证发生在本管道之前。

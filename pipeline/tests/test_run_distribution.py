@@ -233,3 +233,21 @@ def test_revalidate_missing_env_is_failure(monkeypatch: Any) -> None:
     monkeypatch.delenv("SITE_URL", raising=False)
     monkeypatch.delenv("REVALIDATE_TOKEN", raising=False)
     assert R._revalidate_site() is not None
+
+
+def test_all_fetch_failed_writes_nothing(monkeypatch: Any) -> None:
+    s = _sessions(1400)
+    d = s[-1]
+    empty = _raw(s, "ZZZ", 1)  # 批量请求里没有 AAA / BBB
+    written = _patch(monkeypatch, flags=[(d, False)], closes={}, done=set(), sessions=s)
+    rep = _run(
+        None,
+        _cfg(1400),
+        ["AAA", "BBB"],
+        today=d,
+        calendar=None,
+        fetch=lambda syms, a, b: empty,
+        budget=_Budget(),
+    )
+    assert rep.statuses == {"AAA": "fetch_failed", "BBB": "fetch_failed"}
+    assert written == [] and rep.exit_code == 1
