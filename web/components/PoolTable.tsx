@@ -153,12 +153,13 @@ function SortHeader({
       </a>
       {col.subline ? (
         // 第二行在 `<a>` 之外、`aria-hidden`：否则读屏会把它当列头逐格朗读；同样的内容在 `<caption>` 里（§4.2）。
-        <span aria-hidden="true" className="mt-0.5 block whitespace-normal text-[11px] normal-case tracking-normal text-zinc-400">
+        <span aria-hidden="true" className="mt-0.5 block whitespace-normal text-xs normal-case tracking-normal text-zinc-400">
           {/* 分隔符放在 nowrap 片段**之外**：片段之间才有断行点，这一列才能收窄到最长那一段的宽度。 */}
           {col.subline.split(" · ").map((part, i) => (
             <span key={part}>
-              {i > 0 ? " · " : ""}
-              <span className="whitespace-nowrap">{part}</span>
+              {i > 0 ? " " : ""}
+              {/* 断行点在「·」之前：折行时「·」开下一行，不挂在上一行末尾。 */}
+              <span className="whitespace-nowrap">{i > 0 ? `· ${part}` : part}</span>
             </span>
           ))}
         </span>
@@ -218,8 +219,7 @@ export function PoolTable({
       {/* 有分布列时整表收紧左右内边距（`.dense`，globals.css）：否则 10 列放不进 1104px（§4.2 的 M19 实测）。 */}
       <table className={`w-full min-w-[56rem] border-collapse text-sm ${dist ? "dense" : ""}`}>
         <caption className="sr-only">
-          全池速览：每只标的的最新价、20 日动量、距 EMA60、RSI(14)、β、年化 α
-          {dist ? "、10 日 80% 收益区间" : ""}与最近事件
+          {`全池速览：每只标的的最新价、20 日动量、距 EMA60、RSI(14)、β、年化 α${dist ? "、10 日 80% 收益区间" : ""} 与最近事件`}
           {dist ? `。${dist.caption}` : ""}
         </caption>
         <thead>
@@ -259,8 +259,13 @@ export function PoolTable({
                     ) : (
                       <span className="w-[1ch]" />
                     )}
-                    <span className="font-medium text-zinc-100">{r.symbol}</span>
-                    <span className="hidden text-xs text-zinc-500 sm:inline">{r.name}</span>
+                    <span className="font-medium text-zinc-100" title={dist ? r.name : undefined}>
+                      {r.symbol}
+                    </span>
+                    {/* 有分布列时不印全名（改为代码的悬停提示）：真实名称里最长的词（Semiconductor）决定这一列的
+                        最小宽度，容器最宽 1104px，印出来就会把表格撑出去（docs/reviews/M19.md 第 2 轮，用
+                        universe.yaml 的真实名称实测；截断成定宽反而更宽）。 */}
+                    {dist ? null : <span className="hidden text-xs text-zinc-500 sm:inline">{r.name}</span>}
                     {r.symbol === benchmark ? (
                       <span className="rounded bg-ink-800 px-1 text-[10px] text-zinc-500">基准</span>
                     ) : null}
