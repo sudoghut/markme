@@ -59,6 +59,12 @@ function SkillChart() {
 
 export function DistributionMethodology() {
   const b = evidence.blocks;
+  // 快照缺键时响亮地失败（构建期），不印一个恰好与结论同形的 0.00%。
+  const skillOf = (sym: string): number => {
+    const v = b.direction.brier_skill[sym];
+    if (typeof v !== "number") throw new Error(`distribution_evidence.yaml 的 direction.brier_skill 缺 ${sym}`);
+    return v;
+  };
   const src = (s: { commit: string; file: string }) => (
     <span className="num text-zinc-400">
       （low-buy <code>{s.commit}</code> · <code>{s.file}</code>）
@@ -73,8 +79,8 @@ export function DistributionMethodology() {
         这是<strong>按最近一个全员定稿收盘日的波动状态推出的范围</strong>：每只标的各自的 50% / 80% / 95% 区间，
         期限 1 到 30 个交易日。它<strong>不是</strong>方向预测、<strong>不是</strong>交易信号、<strong>不是</strong>
         对历史的回测。{DRIFT_NOTE}：分位数是最近 1,260 行标准化收益的经验分位数，强趋势股的区间会整体偏上。
-        方向上，留出期 P(上涨) 的 Brier 技能约为 0（QQQ {pct(b.direction.brier_skill.QQQ ?? 0, 2)}、MU{" "}
-        {pct(b.direction.brier_skill.MU ?? 0, 2)}）{src(b.direction.source)}，所以页面不印中位数、不印上下触及概率。
+        方向上，留出期 10 日 P(上涨) 的 Brier 技能约为 0（QQQ {pct(skillOf("QQQ"), 2)}、MU {pct(skillOf("MU"), 2)}）
+        {src(b.direction.source)}，所以页面不印中位数、不印上下触及概率。
       </p>
 
       <h3 className="mt-4 text-sm font-medium text-zinc-300">怎么算的</h3>
@@ -84,11 +90,11 @@ export function DistributionMethodology() {
           把过去 1,260 行的收益按预测的 σ 标准化，再按今天的 σ 放回去；目标是从今天收盘到 h 日后收盘的对数收益。
         </li>
         <li>
-          只在全员定稿的收盘日计算，D 当晚供应商结算之后才算，次日上午再复核一次；收盘价与页面上的定稿收盘价对账，
+          只在全员定稿的收盘日计算，D 当晚 22:30 ET 之后才算，次日上午（供应商早已结算）再复核一次；收盘价与页面上的定稿收盘价对账，
           窗口必须与交易所日历逐日相等，坏 bar、平盘占位 bar、复权序列异常一律拒收，不画。
         </li>
         <li>
-          与研究版本（low-buy）逐项等价：同一份合成夹具上，分位数相对误差 ≤ 1e-9；模型指纹 <code className="num">{distCfg.spec_hash.slice(0, 12)}</code>…
+          与研究版本（low-buy）逐项等价：同一份合成夹具上，分位数逐项误差 ≤ 1e-9（相对）或极小的绝对误差；模型指纹 <code className="num">{distCfg.spec_hash.slice(0, 12)}</code>…
         </li>
         <li>美元数按「复权收益 × 当日原始收盘」换算，是<strong>总回报的美元等价</strong>，不是未来的原始股价区间：复权收益含持有期间的分红，期限内若有除息，未来原始价会比它低一个股息率（单次约 0–40bp）。</li>
       </ul>
@@ -143,8 +149,8 @@ export function DistributionMethodology() {
 
       <h3 className="mt-4 text-sm font-medium text-zinc-300">已知局限</h3>
       <ul className="mt-2 list-disc space-y-1 pl-5">
-        <li>长期限区间在 2019–2026 偏窄（来自开盘锚定版本，收盘锚定尚未检验）。</li>
-        <li>MU 的上尾偏厚（同上，来自开盘锚定版本）。</li>
+        <li>QQQ、MU 上长期限区间的覆盖率在 2019–2026 描述性地低于名义值（开盘锚定版本，未做检验；收盘锚定尚未检验）。</li>
+        <li>MU 的上尾略厚（开盘锚定版本，未达显著）。</li>
         <li>样本只覆盖大型科技股；收盘锚定在 1 日上与开盘锚定差别最大。</li>
       </ul>
     </>
