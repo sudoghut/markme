@@ -258,8 +258,11 @@ def _jump(raw: pd.DataFrame, at: int, ratio: float) -> None:
 
 
 def test_jump_threshold_boundary() -> None:
-    """§2.4 规则 5 两层叠加：下跌由 ``|ln| < ln 2`` 管（−49% 过、−51% 拒），上涨先撞上价格管道
-    ``check_sanity`` 的 50% 简单收益线（+49% 过、+51% 拒）。"""
+    """规则 5 的跳变边界（整窗通过 / 拒收）：−49% 与 +49% 过，−51% 与 +51% 拒。
+
+    实际拦下 ±51% 的是价格管道 ``check_sanity`` 的 50% 简单收益线：Close 与 AdjClose 一起跳时
+    ``|ln| < ln 2`` 的边界恰好落在 −50%，这一层不独立起作用（见 checks.py 的注释）。这条测试守的是
+    「真实的 −35%（NFLX）一类会通过、超过 50% 的会被拒」这一整体行为，不是 ln 2 那一行本身。"""
     s = _sessions(60)
     for ratio, want in ((1 / 1.96, "ok"), (1 / 2.04, "bad_bar"), (1.49, "ok"), (1.51, "bad_bar")):
         raw = _raw(s)
