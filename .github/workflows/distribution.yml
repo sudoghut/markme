@@ -5,18 +5,25 @@ name: distribution
 # **与 daily.yml 完全独立**：不同 workflow、不同进程、不同并发组、不写 private.runs、不写价格。
 # 它的任何故障都不该有办法（哪怕间接地）影响价格管道的状态码、重试或告警。
 #
-# 触发：daily 每跑完一次（临时那一跑与定稿那一跑都会触发）由 workflow_run 接上，
-# 外加晚间一个 cron 兜底。每一跑先定计算日 D（只认全员定稿的日子），D 已经算过且全部是终态就退出，
-# 所以多次触发不会多次抓取（§2.2 幂等只认终态）。
+# 触发：**只用 schedule / workflow_dispatch**（create-project.md §8.3）。不用 workflow_run ——
+# 它与 pull_request_target 同类，被触发的那一跑带着写库凭证，而这是一个接受 fork PR 的 public repo。
+# 时刻表 = daily 每个槽（daily.yml）之后约 30 分钟。每一跑先定计算日 D（只认全员定稿的日子），
+# D 已经算过且全部是终态就退出，所以多次触发不会多次抓取（§2.2 幂等只认终态）；cron 迟到时下一个槽补上。
 #
 # **仓库变量 DISTRIBUTION_ENABLED 守着整条 workflow**：迁移 0005 执行之前不跑，
 # 所以代码可以先于迁移合并（§9 上线步骤）。
 on:
-  workflow_run:
-    workflows: [daily]
-    types: [completed]
   schedule:
-    - cron: "15 4 * * 2-6" # 04:15 UTC 兜底（美东前一晚 23:15 / 00:15）
+    - cron: "30 21 * * 1-5"
+    - cron: "30 22 * * 1-5"
+    - cron: "30 23 * * 1-5"
+    - cron: "30 0 * * 2-6"
+    - cron: "30 1 * * 2-6"
+    - cron: "30 2 * * 2-6"
+    - cron: "0 4 * * 2-6"
+    - cron: "0 5 * * 2-6"
+    - cron: "30 13 * * *"
+    - cron: "30 15 * * *"
   workflow_dispatch:
 
 permissions:
