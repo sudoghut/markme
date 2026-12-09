@@ -99,6 +99,44 @@ export function DistributionMethodology() {
         <li>美元数按「复权收益 × 当日原始收盘」换算，是<strong>总回报的美元等价</strong>，不是未来的原始股价区间：复权收益含持有期间的分红，期限内若有除息，未来原始价会比它低一个股息率（单次约 0–40bp）。</li>
       </ul>
 
+      <h3 className="mt-4 text-sm font-medium text-zinc-300">与研究版本（low-buy）的口径差异</h3>
+      <div role="region" aria-label="与研究版本的口径差异" tabIndex={0} className="mt-2 overflow-auto">
+        <table className="border-collapse text-xs">
+          <caption className="sr-only">与研究版本（low-buy）的口径差异</caption>
+          <thead>
+            <tr className="text-zinc-400">
+              <th scope="col" className="px-2 py-1 text-left">维度</th>
+              <th scope="col" className="px-2 py-1 text-left">研究版本</th>
+              <th scope="col" className="px-2 py-1 text-left">本站</th>
+              <th scope="col" className="px-2 py-1 text-left">影响</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="border-t border-ink-800 align-top">
+              <th scope="row" className="px-2 py-1 text-left font-normal">锚点</th>
+              <td className="px-2 py-1">今日开盘</td>
+              <td className="px-2 py-1">最近一个全员定稿日的收盘</td>
+              <td className="px-2 py-1">不是同一个量：研究结论（色带）来自开盘锚定版本，1 日上差别最大，所以 1–2 日只作示意</td>
+            </tr>
+            <tr className="border-t border-ink-800 align-top">
+              <th scope="row" className="px-2 py-1 text-left font-normal">价格</th>
+              <td className="px-2 py-1">拆股调整后的供应商价格，分红调整存疑</td>
+              <td className="px-2 py-1">yfinance 的完整复权价</td>
+              <td className="px-2 py-1">
+                含除息日的窗口差一个股息率（单次约 0–40bp），远小于区间宽度；除息日恰好是计算日、而供应商当晚尚未调整更早的行时，
+                当天会多出一个股息率大小的假跳空（0.5% 股息约让当日方差增大 10%），量级小
+              </td>
+            </tr>
+            <tr className="border-t border-ink-800 align-top">
+              <th scope="row" className="px-2 py-1 text-left font-normal">数据源</th>
+              <td className="px-2 py-1">离线的日线 CSV</td>
+              <td className="px-2 py-1">每晚直接从 yfinance 抓最近 1,400 个交易日</td>
+              <td className="px-2 py-1">两边的模型规格逐项相同，由同一份合成夹具上的等价测试守着</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
       <h3 className="mt-4 text-sm font-medium text-zinc-300">研究依据</h3>
       <p className="mt-2">
         小图底部色带的来源：相对「直接用过去 5 年的历史分布」的改进（qCRPS 技能），开发期 2012–2018，描述性，
