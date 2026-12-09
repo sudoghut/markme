@@ -325,6 +325,8 @@ def main(argv: list[str] | None = None) -> int:
         elif dsn:
             # 有库时按规则 1 定 D（只读查询）。
             with connect(dsn) as conn:
+                # dry-run 只读：连接用的可能是写入凭证。
+                conn.execute("set transaction read only")
                 flags = price_date_flags(conn, datetime.now(tz=ET).date() - timedelta(days=30))
                 anchored = anchor_date([x for x, _ in flags], [x for x, p in flags if p])
             if anchored is None:
@@ -335,12 +337,18 @@ def main(argv: list[str] | None = None) -> int:
             d = _last_session_on_or_before(datetime.now(tz=ET).date() - timedelta(days=1))
         if dsn:
             with connect(dsn) as conn:
+                conn.execute("set transaction read only")
                 db = closes_on(conn, d)
         else:
             sys.stdout.write(
                 "（没有 MARKME_DB_URL：规则 3 的收盘对账用抓到的收盘自己对自己，恒通过）\n"
             )
         sys.stdout.write(f"D = {d}\n")
+        deadline = datetime.combine(d, load_config().app.vendor_deadline_et, tzinfo=ET)
+        if datetime.now(tz=ET) < deadline:
+            sys.stdout.write(
+                f"（注意：现在早于 D 当晚 {deadline:%H:%M} ET，供应商可能还没结算完 D 的 O/H/L）\n"
+            )
         result = dry_run(symbols, cfg, d=d, db=db)
         for sym, st in result.items():
             sys.stdout.write(f"{sym}: {st}\n")

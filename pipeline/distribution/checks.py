@@ -102,6 +102,9 @@ def range_issues(g: pd.DataFrame) -> list[str]:
     prev = np.concatenate([[a[0]], a[:-1]])
     nxt = np.concatenate([a[1:], [a[-1]]])
     # 基准把**自己的**复权收盘也算进去（§2.4 规则 5）：真实的单日暴跌、次日反弹不该被拒。
+    # 注意：在 check_sanity 的 L ≤ C ≤ H 与上面的 H/L ≤ 1.5 之下，这一层恒不触发
+    # （L* ≥ C*/1.5 > C*/2，H* ≤ 1.5·C* < 2·C*）—— 坏低点、坏高点实际由 H/L 与 check_sanity 拦。
+    # 保留它是为了与设计稿逐条对应，并在将来放宽 H/L 时仍有一道底线。
     lo_ref = np.minimum.reduce([prev, a, nxt])
     hi_ref = np.maximum.reduce([prev, a, nxt])
     bad_lo = ls < lo_ref / MAX_EXTREME_FACTOR

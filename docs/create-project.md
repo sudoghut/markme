@@ -1657,7 +1657,8 @@ schema 本身不足以保证正确 —— `ordinal int unique` 只保证唯一�
    **唯一的例外**是收益分布管道（M18，`docs/add-return-distribution.md` §2.4 规则 4）：
    它要 1,400 个交易日的窗口，而 `trading_sessions` 的左端点只到 `sessions_start_date`，
    所以它直接用同一个交易所日历（`pipeline.sessions.load_calendar`），并要求抓到的日期集合与日历
-   **完全相等**（不缺、不多、不重复）。它不读 `prices_daily` 的窗口，也不写任何价格。
+   **完全相等**（不缺、不多、不重复；只有登记在 `short_history` 里的标的允许是日历的一段连续后缀）。
+   它不读 `prices_daily` 的窗口，也不写任何价格。
 5. 对账过程记入 `private.runs.message`，变更触发的重算记为 `partial` 而非静默进行。
 
 > 这不会造成无限重算：地平线延长被显式排除在重算之外，
