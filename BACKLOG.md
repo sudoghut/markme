@@ -267,3 +267,4 @@ Review 闸门产出的 nice-to-have：**不阻塞当前里程碑，但也不该�
 - 只要有一只标的处于可重试状态，daily 的每次触发都会重抓（§8）；若实测触发 Yahoo 限流，加「同一个 D 的可重试重算每天最多 N 次」的退避。
 - Stooq 定稿的那一天，`prices_daily.close` 为 NULL，分布记 `source_mismatch`，这个 D 内不会自愈，workflow 全天红（§2.4 规则 3）；处理办法待定（例如改为终态的单独状态）。
 - 停用标的的旧行与 `spec_hash` 变更同日发生时，不变式 3 可能红；出现时手工清理。
+- `daily.yml` 的 `setup-uv` 开着 `enable-cache: true`，与 `create-project.md` §8.3「持写库凭证的 job 不用 `actions/cache`」相冲突（既有问题，M17 第 10 轮发现；分布 workflow 不照抄）。
