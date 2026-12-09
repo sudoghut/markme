@@ -249,7 +249,7 @@ T-025 也没能检验「开盘跳空有用」这一主张（`T1-killed`，未检
 6. **最近 23 根（D 与喂给 `x1`、`x5`、`x22` 的前 22 根）不得有平盘 bar**（`H = L`），否则写
    `status = bad_bar`。停牌或供应商的占位/陈旧末根会给出 `O = H = L = C = 前收`，此时 `v` 被钳到
    下限 1e-9、`x1 ≈ −20.7`，区间被悄悄压窄约一半而 30 个期限仍是 `ok`（用参考实现在夹具上实测：
-   h = 10 的 σ 从 0.050 降到 0.024）。上面的检查全都拦不住它：规则 3 对的是同一根占位 bar 的收盘价。
+   在夹具 `full` 情形的前 1,360 行上把末根改成平盘，h = 10 的 σ 从 0.050 降到 0.024）。上面的检查全都拦不住它：规则 3 对的是同一根占位 bar 的收盘价。
    更早的平盘行只进训练样本，影响被 1,260 行稀释（夹具第 1,200 行就有一根，设计接受它）。
    D 日的 O/H/L 同时与 `prices_daily` 同日的原始 `open/high/low` 对账（同规则 3 的容差），
    对不上记 `source_mismatch`；库里为 NULL 的分量不比（那只会是 Stooq 行，它的 `close` 也是 NULL，
@@ -484,8 +484,8 @@ AAPL   宽 13.9%       ├───━━━━━━┃━━━━━━──
 - 在深色底上读者第一眼看到左端最亮，读出的结论与 T-026 一致：短期限优势最大。
 - **h = 1、2 两段保留按亮度插值的底色，上面叠一层稀疏点纹**（`ink-950` 1px 点、横纵间距 3px，
   3px 高的色带里只有一行点，覆盖约 1/9；两段合起来约 12.5px 宽，约 4 个点），
-  平均亮度约降 10%。**构建期核验**：用快照里的实际下限算出 h = 1、2 叠纹后的平均亮度
-  （按插值参数算：底色的插值参数 × 8/9，`ink-950` 记 0），必须高于 h ≥ 3 各段的最大亮度；不满足时构建失败
+  平均亮度约降 10%。**构建期核验**：用快照里的实际下限算出 h = 1、2 **各自**叠纹后的平均亮度
+  （按插值参数算：底色的插值参数 × 8/9，`ink-950` 记 0），每一段都必须高于 h ≥ 3 各段的最大亮度；不满足时构建失败
   （快照是人工照抄的，失败发生在照抄的那个 PR 里），届时改表达方式，不让最亮段悄悄挪到 h ≈ 3。
   意思是「这一段只作示意」：§3.3 说过，收盘锚定在最短期限上与开盘锚定差别最大，色带最亮的那一端
   恰好是证据最不能迁移的那一端。保留底色是为了不改变亮度读数（否则最亮的一段会挪到 h ≈ 3），
@@ -651,10 +651,14 @@ Server Component 的输出会在 RSC flight 里再序列化一次，HTML 增量�
     **不给 DELETE**（同 `prices_daily`）。同一个 D 上可以同时有首跑的终态行和后来重算的行，它们按同一个
     `spec_hash` 算出，是同一个模型、同一个 D 的数，不构成新旧混画；失败的事务回滚，已有的行不动。
 - **独立管道** `pipeline/run_distribution.py` + `.github/workflows/distribution.yml`：
-  - 在 `daily` 每次完成后由 `workflow_run` 触发，外加一个晚间 cron 兜底；
+  - **触发器只用 `schedule` / `workflow_dispatch`**（`create-project.md` §8.3 的安全基线）。**不用
+    `workflow_run`**：它与 `pull_request_target` 同类，被触发的那一跑带着全部 secret（含写库凭证），
+    而这是一个接受 fork PR 的 public repo。改为自己的时刻表：daily 的每个晚间槽与两个上午槽之后约
+    30 分钟各排一次（daily 的时刻表是公开的，`daily.yml` 第 47–60 行），靠 §2.2 的幂等退出控制成本；
+    GitHub cron 迟到时，下一个槽会补上；
     每次先按 §2.4 定 D，已算过就退出（§2.2 幂等），所以多次触发不会多次抓取；
   - workflow 用仓库变量 `DISTRIBUTION_ENABLED` 守着：迁移执行前不跑；并发组 `markme-distribution`，
-    `workflow_run` 与 cron 撞在一起时排队、不并发；
+    两次 cron 撞在一起时排队、不并发；
   - 抓取量：每跑最多一次批量请求。daily 每天约 10 次触发，只要有标的处于可重试状态，每次都会
     重抓这些标的。这是有意的简单做法（一次批量请求对 Yahoo 仍是一个请求）；若实测
     触发限流，再加「同一个 D 的可重试重算每天最多 N 次」的退避，记进 BACKLOG；
@@ -663,10 +667,15 @@ Server Component 的输出会在 RSC flight 里再序列化一次，HTML 增量�
     分布 workflow 在 daily 之后才跑，daily 那次重验证已经发生过，不再请一次的话页面要等 Data Cache
     过期（最长 1 小时、且过期后第一位访客仍拿旧值），「以下为 {D} 收盘」会从少见变成天天出现。
     workflow 配上与 daily 相同的 `SITE_URL`、`REVALIDATE_TOKEN`、`VERCEL_AUTOMATION_BYPASS_SECRET`。
-    **这两个值缺失时分布管道记为失败**（非零退出），不像 daily 那样静默跳过：漏配不会报错，只会让
-    「以下为 {D} 收盘」天天出现；
+    **`SITE_URL` 或 `REVALIDATE_TOKEN` 缺失时分布管道记为失败**（`VERCEL_AUTOMATION_BYPASS_SECRET` 仍是可选）（非零退出），不像 daily 那样静默跳过：漏配不会报错，只会让
+    「以下为 {D} 收盘」长时间停留。重验证失败后的下一跑会因幂等直接退出、不再请求；这不是静默错数
+    （日期照实标注），下一个 daily 槽自己的重验证会把页面刷新；
   - `config/distribution.yaml` 的 `enabled` **只管前端**（显不显示新列与阵列），管道只认仓库变量
     `DISTRIBUTION_ENABLED`，所以上线步骤 2 手动跑管道时 `enabled` 仍是 `false` 不影响写库；
+  - 「启用标的」取自 `config/universe.yaml` 的 `enabled`，与价格管道同一来源（daily 每跑把它同步进
+    `symbols.enabled`，前端与不变式 6 读的就是那一列）；
+  - 视图 `v_distribution_latest` 用 `security_invoker = true`（同 0001 的 `v_strength_enriched`，走基表 RLS）；
+    anon 对基表与视图都只有 `select`，`pipeline_writer` 对基表 `select/insert/update`、对视图 `select`；
   - 抓取起点：用交易所日历把「截至 D 的最近 1,400 个交易日」换算成起止日期，再交给 `yfinance_frame`。
 - **新不变式**放在单独的 `supabase/invariants_distribution.sql`，由 distribution workflow 跑，
   keepalive 不碰：迁移执行前它们会因为表不存在而「执行失败」，放进 keepalive 会让主不变式天天红。
