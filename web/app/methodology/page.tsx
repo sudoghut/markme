@@ -4,7 +4,8 @@
  * 公式清单**从 config 生成** —— §6.1 说前端构建期直读 YAML，
  * 而把公式再手抄一遍就是 §6.1.1 警告的「两个要对齐的地方」。
  */
-import { app, macro, metrics, strength, universe } from "@/lib/config";
+import { DistributionMethodology } from "@/components/DistributionMethodology";
+import { app, distribution, macro, metrics, strength, universe } from "@/lib/config";
 
 export const revalidate = 3600;
 
@@ -138,6 +139,9 @@ export default function Methodology() {
         一个不可被检索的私人页面与一个公开发布的数据站不是一回事），以及爬虫刷不到免费额度。
         <strong className="text-zinc-300">不要因此以为这里的数据是私密的。</strong>
       </p>
+
+      {/* 收益分布（docs/add-return-distribution.md §6）：功能未启用时这一节也不出现。 */}
+      {distribution.enabled ? <DistributionMethodology /> : null}
 
       <h2 className="mt-8 text-base font-medium text-zinc-200">已知局限</h2>
       <ul className="mt-2 list-disc space-y-1 pl-5 text-zinc-400">
