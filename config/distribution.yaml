@@ -6,6 +6,7 @@
 # 前端是否显示这一块（§5.5 的 hidden）。迁移 0005 执行、管道跑过一次之后，
 # 用一个单独的小 PR 改成 true（§9 上线步骤 3）。管道本身由仓库变量
 # DISTRIBUTION_ENABLED 守着，不读这一项。
+# 关掉仓库变量 DISTRIBUTION_ENABLED 只停管道，不停告警：keepalive 仍跑分布不变式（§9 回滚步骤）。
 enabled: true
 
 # §2.2：回填深度 = 每次重抓窗口 = 同一个数，只对这个管道生效，不动 app.yaml 的 400。

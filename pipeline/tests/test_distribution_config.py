@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -59,20 +60,43 @@ def test_distribution_invariants_parse() -> None:
     assert all("select" in x.sql.lower() for x in a)
 
 
-def test_distribution_invariants_not_in_keepalive_file() -> None:
-    """分布的**数据**断言始终留在 invariants_distribution.sql（§8）：主文件里只有授权矩阵的条目。"""
-    main = {a.name for a in parse_invariants(INVARIANTS_SQL)}
-    dist = {a.name for a in parse_invariants(DIST_SQL)}
-    assert not (main & dist)
-    assert not any("distribution_daily" in n for n in main)
+def test_distribution_data_assertions_stay_in_own_file() -> None:
+    """分布的**数据**断言始终留在 invariants_distribution.sql（§8）：主文件里提到分布表或视图的，
+    只能是「必需的授权不得消失」那一条（授权矩阵），而且只能经 ``has_table_privilege`` 引用 ——
+    看的是 SQL 正文，不只是断言名（换个名字复制一条数据断言进来也会被抓到）。"""
+    objs = ("distribution_daily", "v_distribution_latest")
+    main = parse_invariants(INVARIANTS_SQL)
+    mentioning = [a for a in main if any(o in a.sql for o in objs)]
+    assert [a.name for a in mentioning] == [
+        "必需的授权不得消失 —— anon 的读与 pipeline_writer 的写"
+    ]
+    body = mentioning[0].sql
+    # 去掉授权矩阵的 values 里带引号的名字与 has_table_privilege(...) 调用之后，不得再出现这两个对象
+    stripped = "\n".join(line.split("--", 1)[0] for line in body.splitlines())  # 去掉注释
+    stripped = re.sub(r"has_table_privilege\([^)]*\)", "", stripped)
+    stripped = re.sub(r"'[^']*'", "", stripped)
+    assert not any(o in stripped for o in objs), stripped
+    assert not ({a.name for a in main} & {a.name for a in parse_invariants(DIST_SQL)})
 
 
-def test_keepalive_runs_distribution_invariants() -> None:
-    """上线后 keepalive 也跑分布的不变式（§9 上线步骤 3）。"""
-    wf = (
-        Path(__file__).resolve().parents[2] / ".github" / "workflows" / "keepalive.yml"
-    ).read_text(encoding="utf-8")
-    assert "check_invariants --file distribution" in wf
+def test_keepalive_runs_distribution_invariants_last() -> None:
+    """上线后 keepalive 也跑分布的不变式，而且是**最后一步、带 !cancelled()**：
+    它连红时不能跳过 anon 越权测试与健康检查，前面失败时它也照样跑（§8）。"""
+    wf = yaml.safe_load(
+        (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "keepalive.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    (job,) = wf["jobs"].values()
+    last = job["steps"][-1]
+    assert "check_invariants --file distribution" in last["run"]
+    assert "!cancelled()" in str(last.get("if", ""))
+    others = [
+        st
+        for st in job["steps"][:-1]
+        if "check_invariants --file distribution" in str(st.get("run", ""))
+    ]
+    assert others == []
 
 
 def test_view_omits_direction_fields() -> None:
