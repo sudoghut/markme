@@ -183,7 +183,8 @@
 .dist-arr:has(.bt:checked):has(#bt80:not(:checked)) .b80 { display: none; }
 .dist-arr:has(.bt:checked):has(#bt50:not(:checked)) .b50 { display: none; }
 /* 95% 关：80% 成为最外层，补齐它断开的那几段；最外层是 80%（或 50%）时放大、换刻度 */
-.dist-arr:has(.bt:checked):has(#bt95:not(:checked)) .g80 { display: inline; }
+/* 必须同时要求 80% 勾着：与 .b80 的隐藏规则特指度相同、写在后面，否则只勾 50% 时 80% 的补段会冒出来 */
+.dist-arr:has(.bt:checked):has(#bt95:not(:checked)):has(#bt80:checked) .g80 { display: inline; }
 .dist-arr:has(.bt:checked):has(#bt95:not(:checked)):has(#bt80:checked) .pl { transform: scaleY(var(--k80)); }
 .dist-arr:has(.bt:checked):has(#bt95:not(:checked)):has(#bt80:checked) :is(.tk95, .ax95) { display: none; }
 .dist-arr:has(.bt:checked):has(#bt95:not(:checked)):has(#bt80:checked) :is(.tk80, .ax80) { display: inline; }

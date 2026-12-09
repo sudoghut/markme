@@ -262,7 +262,7 @@ function BandToggles() {
       <legend className="float-left mr-1 text-zinc-400">显示</legend>
       {([50, 80, 95] as const).map((b) => (
         <label key={b} className="num inline-flex min-h-6 cursor-pointer items-center gap-1 text-zinc-200">
-          <input type="checkbox" id={`bt${b}`} className="bt accent-zinc-300" defaultChecked />
+          <input type="checkbox" id={`bt${b}`} className="bt accent-zinc-300" defaultChecked autoComplete="off" />
           {b}% 区间
         </label>
       ))}
