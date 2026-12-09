@@ -181,7 +181,7 @@
    外侧 95% 取整 3.5ch、内侧 80% 一位小数 5.5ch（真减号与「+」比「0」宽）、列间 0.5ch；更长的数撑宽这一格，不截断。 */
 .dist-nums {
   display: grid;
-  grid-template-columns: 3.5ch 5.5ch 5.5ch 3.5ch;
+  grid-template-columns: minmax(3.5ch, max-content) minmax(5.5ch, max-content) minmax(5.5ch, max-content) minmax(3.5ch, max-content);
   column-gap: 0.5ch;
   justify-content: center;
   justify-items: end;

@@ -189,6 +189,11 @@ describe("数字（§4.2）", () => {
     assert.ok(Math.abs(rulerPos(Math.log(0.8), 0.4) - 0.25) < 1e-12, "±20% 落在离中点相同的距离上");
     assert.equal(rulerPos(-1, 0.4), 0);
   });
+
+  test("最远一端在下沿（负偏）时也按简单收益算：1 − exp(q025)", () => {
+    const q = { q025: Math.log(0.6), q10: -0.1, q25: -0.05, q75: 0.05, q90: 0.1, q975: Math.log(1.3) };
+    assert.ok(Math.abs(rulerHalfWidth([q])! - 0.4) < 1e-12); // 40% > 30%
+  });
 });
 
 describe("漂移句（§4.2 M20：按正在展示的行整体选）", () => {
@@ -261,7 +266,7 @@ describe("内侧外缘按段拆开（§5.2）", () => {
     const r = row("QQQ", 0.02);
     const M = yRange([r])!;
     assert.equal(innerEdgeSegments(r, 30, "q90", "q975", M).length, 1);
-    // 量程 ≈ 0.95：q90 与 q975 的像素间距约 0.57·√h，在 h ≈ 7 处越过 1.5px
+    // 量程 1.6（简单收益）：QQQ 的 q90 与 q975 在极短期限上贴得太近
     const tight = yRange([row("WIDE", 0.08)])!;
     const segs = innerEdgeSegments(r, 30, "q90", "q975", tight);
     assert.ok(segs.length >= 1);
