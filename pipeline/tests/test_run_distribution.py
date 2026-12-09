@@ -325,3 +325,22 @@ def test_morning_recheck(monkeypatch: Any) -> None:
     assert morning.statuses == {"AAA": "ok", "BBB": "fetch_failed"}
     assert {r["symbol"] for r in written[0]} == {"AAA"}
     assert morning.exit_code == 1
+
+
+def test_no_terminal_result_writes_nothing(monkeypatch: Any) -> None:
+    """供应商这一跑给的窗口全都止于 D−1：全员 missing_session，也不写行（§8）。"""
+    s = _sessions(1400)
+    d = s[-1]
+    stale = pd.concat([_raw(s[:-1], "AAA", 1), _raw(s[:-1], "BBB", 2)], ignore_index=True)
+    written = _patch(monkeypatch, flags=[(d, False)], closes={}, done=set(), sessions=s)
+    rep = _run(
+        None,
+        _cfg(1400),
+        ["AAA", "BBB"],
+        today=d,
+        calendar=None,
+        fetch=lambda syms, a, b: stale,
+        budget=_Budget(),
+    )
+    assert set(rep.statuses.values()) == {"missing_session"}
+    assert written == [] and rep.exit_code == 1
