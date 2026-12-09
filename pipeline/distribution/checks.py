@@ -73,7 +73,7 @@ MAX_EXTREME_FACTOR = 2.0
 MAX_FACTOR_STEP = 0.10
 #: 平盘检查覆盖的最近根数：D 与喂给 x22 的前 22 根（§2.4 规则 6）。
 RECENT_FLAT_BARS = 23
-#: 复权收盘的最大日间跳变（与价格管道对原始收盘的阈值相同）。
+#: 复权收盘的最大日间跳变：按 ``|ln 比| ≤ ln(1 + MAX_ADJ_JUMP)`` 对称地判（§2.4 规则 5）。
 MAX_ADJ_JUMP = 0.50
 #: f 「下降」容差的底：供应商的复权价只稳定到 float32（create-project.md §3.0）。
 _F_TOL = 1e-6
@@ -119,7 +119,8 @@ def range_issues(g: pd.DataFrame) -> list[str]:
         bad_f = (step < 1.0 - eps) | (step - 1.0 > MAX_FACTOR_STEP)
         if bool(bad_f.any()):
             out.append(f"复权因子不连续 {int(bad_f.sum())} 处，首个 {d[int(np.argmax(bad_f)) + 1]}")
-        jump = np.abs(a[1:] / a[:-1] - 1.0) > MAX_ADJ_JUMP
+        # 对称的对数比：简单收益「≤ 50%」会放过漏调的 2:1 拆股（恰好 −50%）。
+        jump = np.abs(np.log(a[1:] / a[:-1])) > np.log(1.0 + MAX_ADJ_JUMP)
         if bool(jump.any()):
             out.append(f"复权收盘跳变 {int(jump.sum())} 处，首个 {d[int(np.argmax(jump)) + 1]}")
     return out
