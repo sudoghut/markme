@@ -635,12 +635,13 @@ DISTRIBUTION_WRITE_COLUMNS = (
 
 
 def price_date_flags(conn: psycopg.Connection[Any], since: date) -> list[tuple[date, bool]]:
-    """``since`` 以来每个价格日期是否还有临时行（§2.4 规则 1）：
-    ``[(date, any_preliminary), …]``。"""
+    """``since`` 以来每个价格日期，**启用标的**是否还有临时行（§2.4 规则 1）：
+    ``[(date, any_preliminary), …]``。停用标的不参与：daily 不再定稿它，不该把全池的 D 冻住。"""
     with conn.cursor() as cur:
         cur.execute(
-            "select date, bool_or(preliminary) from prices_daily where date >= %s "
-            "group by date order by date",
+            "select p.date, bool_or(p.preliminary) from prices_daily p "
+            "join symbols s on s.symbol = p.symbol and s.enabled "
+            "where p.date >= %s group by p.date order by p.date",
             (since,),
         )
         return [(r[0], bool(r[1])) for r in cur.fetchall()]

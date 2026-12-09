@@ -2,8 +2,9 @@
 --
 -- **为什么单独一个文件**：迁移 0005 执行之前，这些断言会因为表不存在而「执行失败」，
 -- 而 invariants.sql 由 keepalive 每天连库跑 —— 放进去会让主不变式在上线前天天红。
--- 所以它们由 distribution workflow 自己跑（`python -m pipeline.check_invariants --file distribution`），
--- 上线那个 PR（§9 步骤 3）再把它们并进 invariants.sql，并把新表与视图加进授权矩阵。
+-- 所以它们由 distribution workflow 自己跑（`python -m pipeline.check_invariants --file distribution`）。
+-- **始终不并进 invariants.sql**（免得主文件任何一条变红都连带分布 workflow 变红）；上线那个 PR（§9 步骤 3）
+-- 让 keepalive 也跑这个文件，并把新表与视图加进授权矩阵（含 writer 无 DELETE 的否定式断言）。
 --
 -- 格式与 invariants.sql 相同：每条以 `-- name:` 开头，**必须返回 0 行**。
 

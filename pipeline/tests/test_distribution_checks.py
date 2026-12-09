@@ -253,3 +253,15 @@ def test_d_day_ohl_reconciled() -> None:
         raw, "AAA", d=d, sessions=s, db_close=db_close, close_rtol=1e-6, db_ohl=none_ohl
     )
     assert r2.status == "ok"
+
+
+def test_unadjusted_two_for_one_split_caught() -> None:
+    """供应商漏调的 2:1 拆股：Close 与 AdjClose 同时减半（f 不变），简单收益恰好 −50%。"""
+    s = _sessions(60)
+    raw = _raw(s)
+    cols = ["open", "high", "low", "close", "adj_close"]
+    # 拆股那天本身 +1%：简单收益 −49.5%，在「≤ 50%」之内；对数比 |ln 0.505| ≈ 0.68 > ln 1.5。
+    k = 0.505 * float(raw["close"].iloc[39]) / float(raw["close"].iloc[40])
+    raw.loc[40:, cols] = raw.loc[40:, cols] * k
+    r = _call(raw, s)
+    assert r.status == "bad_bar"
