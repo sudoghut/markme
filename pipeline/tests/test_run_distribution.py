@@ -471,3 +471,35 @@ def test_main_rejects_iso_week_form_and_reports_bad_date_cleanly(monkeypatch: An
     monkeypatch.setattr(R, "_run_main", boom)
     monkeypatch.setenv("DISTRIBUTION_DATE", "2026-12-01")
     assert R.main([]) == 1
+
+
+def test_spec_change_partial_failure_rewrites_every_symbol_under_new_hash(monkeypatch: Any) -> None:
+    """M20 闸门 B 第 1 跑的疑问：spec_hash 变了、整日重算时部分标的失败，会不会留下旧 spec 的行？
+    不会：旧行在新 spec 下都不是终态（``terminal_symbols_for`` 按新哈希筛），
+    所以没有「复核中」的标的，
+    失败的标的也按新哈希写 30 行（分位数 NULL），同一天不会出现两个 spec_hash（不变式 3）。
+    次日复核之后（``now`` 晚于 D+1 09:00）也一样。"""
+    s = _sessions(1400)
+    raw = pd.concat([_raw(s, "AAA", 1), _raw(s, "CCC", 3)], ignore_index=True)
+    d = s[-1]
+    ccc = round(float(raw[(raw.symbol == "CCC") & (raw.date == d)]["close"].iloc[0]), 4)
+    written = _patch(
+        monkeypatch, flags=[(d, False)], closes={"AAA": 1.0, "CCC": ccc}, done=set(), sessions=s
+    )
+    cfg = _cfg(1400)
+    rep = _run(
+        None,
+        cfg,
+        ["AAA", "BBB", "CCC"],
+        today=d,
+        calendar=None,
+        fetch=lambda syms, a, b: raw,
+        budget=_Budget(),
+        now=datetime.combine(d + timedelta(days=2), time(12, 0), tzinfo=ET),
+        vendor_deadline=time(22, 30),
+    )
+    assert rep.statuses == {"AAA": "source_mismatch", "BBB": "fetch_failed", "CCC": "ok"}
+    rows = written[0]
+    assert {r["symbol"] for r in rows} == {"AAA", "BBB", "CCC"}
+    assert len(rows) == 3 * len(HORIZONS)
+    assert {r["spec_hash"] for r in rows} == {cfg.spec_hash}
