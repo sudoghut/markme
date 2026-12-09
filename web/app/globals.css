@@ -176,3 +176,13 @@
 /* 全池表格多了分布列时（docs/add-return-distribution.md §4.2）把单元格左右内边距从 12px 收到 6px：
    10 列在 max-w-6xl（1104px）里放得下。选择器特指度 (0,1,1) 高于 utility 的 px-3 (0,1,0)。 */
 .dense th, .dense td { padding-left: 0.375rem; padding-right: 0.375rem; }
+
+/* 收益分布列的数字（§4.2 M20，实测后采用两行形态）：一行四个数，固定列宽网格，整列 17 行上下对齐。
+   外侧 95% 取整 3.5ch、内侧 80% 一位小数 5.5ch（真减号与「+」比「0」宽）、列间 0.5ch；更长的数撑宽这一格，不截断。 */
+.dist-nums {
+  display: grid;
+  grid-template-columns: 3.5ch 5.5ch 5.5ch 3.5ch;
+  column-gap: 0.5ch;
+  justify-content: center;
+  justify-items: end;
+}

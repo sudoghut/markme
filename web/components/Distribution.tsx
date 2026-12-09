@@ -6,15 +6,15 @@
 import type { SkillPoint } from "@/lib/config";
 import {
   COLORS,
-  DRIFT_NOTE,
   TABLE_HORIZON,
   bandLowers,
   cardState,
+  cellNum,
   fanSvg,
   pctFromLog,
   quantilesAt,
   rulerPos,
-  widthText,
+  symLabel,
   type DistRow,
   type Quantiles,
 } from "@/lib/distribution";
@@ -42,7 +42,10 @@ export function DistributionDefs() {
 // 表格列（§4.2）
 // ---------------------------------------------------------------------------
 
-/** 一格：「宽 10.7%」+ 对数尺上的区间条（粗段 q10–q90，须线到 q025/q975，0 竖线画在粗段之上）。 */
+/**
+ * 一格（§4.2 M20，按实测采用的两行形态）：一行四个数（外侧 95% 两端取整，内侧 80% 两端一位小数，固定列宽网格，
+ * 整列对齐）+ 对称线性尺上的嵌套条（粗段 q10–q90，须线到 q025/q975，0 竖线画在粗段之上）。
+ */
 export function DistRangeCell({ q, L }: { q: Quantiles | null; L: number | null }) {
   if (!q || L === null) return <Missing hint="分布暂不可用" />;
   const p = (x: number) => `${(rulerPos(x, L) * 100).toFixed(2)}%`;
@@ -53,7 +56,13 @@ export function DistRangeCell({ q, L }: { q: Quantiles | null; L: number | null 
   return (
     // 数字在上、条在下（§4.2 的 M19 实测：并排放会把全池表格撑出 1104px 的容器）。
     <span className="inline-flex flex-col items-center gap-1">
-      <span className="num text-zinc-200">{widthText(q)}</span>
+      {/* 一行四个数，按位置读：外侧 95%（取整、zinc-400），内侧 80%（一位小数、zinc-200）。表头第二行写明「内 80% · 外 95%」。 */}
+      <span className="dist-nums num text-xs leading-4" aria-hidden="true">
+        <span className="text-zinc-400">{cellNum(q.q025, 0)}</span>
+        <span className="text-zinc-200">{cellNum(q.q10)}</span>
+        <span className="text-zinc-200">{cellNum(q.q90)}</span>
+        <span className="text-zinc-400">{cellNum(q.q975, 0)}</span>
+      </span>
       <span className="relative inline-block h-1 w-20" aria-hidden="true" title={text}>
         {/* 须线 1px：q025–q975；不画底轨（§4.2）。 */}
         <span className="absolute top-1/2 h-px -translate-y-1/2 bg-zinc-300" style={{ left: p(q.q025), width: span(q.q025, q.q975) }} />
@@ -80,7 +89,7 @@ function summary(row: DistRow, upTo: number): string {
   return (
     `${row.symbol}：按 ${md} 收盘${c === null ? "" : ` ${c.toFixed(2)} 美元`}，` +
     `${TABLE_HORIZON} 个交易日后的 80% 区间 ${pctFromLog(q.q10, 1)} 至 ${pctFromLog(q.q90, 1)}${usd}，` +
-    `95% 区间 ${pctFromLog(q.q025)} 至 ${pctFromLog(q.q975)}`
+    `95% 区间 ${pctFromLog(q.q025, 1)} 至 ${pctFromLog(q.q975, 1)}`
   );
 }
 
@@ -146,6 +155,7 @@ export function DistributionArray({
   skill,
   orderLabel,
   staleD,
+  note,
 }: {
   items: ArrayItem[];
   M: number | null;
@@ -154,6 +164,8 @@ export function DistributionArray({
   orderLabel: string;
   /** 页面「数据截至」比分布日 D 新时，D 的日期（§5.5）；否则 null。 */
   staleD: string | null;
+  /** 漂移句（§4.2，按正在展示的行的 spec_hash 选，`driftNote`）。 */
+  note: string;
 }) {
   // 与构建期核验同一个函数（缺任何一个期限就抛 —— 而构建期核验已经保证了它不缺）。
   const lowers = bandLowers(skill);
@@ -170,27 +182,27 @@ export function DistributionArray({
             <>
               {" · "}
               <span className="num">
-                纵轴 {pctFromLog(-M)} … {pctFromLog(M)}
+                纵轴 {symLabel(M)}
               </span>
               {Msym ? `（由 ${Msym} 决定）` : null}
             </>
           ) : null}
           {staleD ? ` · 以下为 ${staleD} 收盘的分布` : null}
         </p>
-        <p>三层由内到外是 50% / 80% / 95% 区间；标题与表格列的数字都是 80% 区间</p>
-        <p>{DRIFT_NOTE}</p>
+        <p>三层由内到外是 50% / 80% / 95% 区间；标题是 80% 区间</p>
+        <p>{note}</p>
         <p>
           底部色带：相对历史分布的优势，按置信区间下限着色，越亮越大（开发期 2012–2018，开盘锚定版本，1–2
           日只作示意；各期限均未检验，见方法论）
         </p>
-        <p>区间外缘虚线：覆盖率尚未验证（收盘锚定版本）；标题旁的 ★ 同上表，表示今日三强（20 日动量），与分布无关</p>
+        <p>外缘虚线：未验证（见方法论）；标题旁的 ★ 同上表，表示今日三强（20 日动量），与分布无关</p>
       </div>
       <div className="mt-3 grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fill, 136px)" }}>
         {items.map((it) => (
           <Card key={it.symbol} {...it} M={M} lowers={lowers} />
         ))}
       </div>
-      <DetailsTables items={items} skill={skill} />
+      <DetailsTables items={items} skill={skill} note={note} />
     </section>
   );
 }
@@ -213,7 +225,7 @@ export function DistributionUnavailable() {
 
 const TABLE_HS = [1, 5, 10, 20, 30];
 
-function DetailsTables({ items, skill }: { items: ArrayItem[]; skill: SkillPoint[] }) {
+function DetailsTables({ items, skill, note }: { items: ArrayItem[]; skill: SkillPoint[]; note: string }) {
   const rng = (q: Quantiles | null, lo: keyof Quantiles, hi: keyof Quantiles) =>
     q ? `${pctFromLog(q[lo], 1)} 至 ${pctFromLog(q[hi], 1)}` : "—";
   return (
@@ -222,7 +234,7 @@ function DetailsTables({ items, skill }: { items: ArrayItem[]; skill: SkillPoint
       <div role="region" aria-label="各标的收益区间" tabIndex={0} className="mt-2 overflow-auto">
         <table className="num w-full min-w-[56rem] border-collapse">
           <caption className="py-1 text-left text-zinc-400">
-            各标的收益区间（简单收益；80% 区间 / 95% 区间）。{DRIFT_NOTE}
+            各标的收益区间（简单收益；80% 区间 / 95% 区间）。{note}
           </caption>
           <thead>
             <tr>
