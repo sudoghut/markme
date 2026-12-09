@@ -641,10 +641,10 @@ export function fanSvg(
   );
   // 内层外缘与外侧那条间距 < 1.5px 时逐段断开（§5.2）；M21 另出「外层隐藏时」的版本（§0.5 #4），类切换。
   for (const [inner, outer, color, c] of [
-    ["q90", "q975", COLORS.zinc300, "b80 v80a"],
-    ["q10", "q025", COLORS.zinc300, "b80 v80a"],
-    ["q75", "q90", COLORS.zinc200, "b50 v50a"],
-    ["q25", "q10", COLORS.zinc200, "b50 v50a"],
+    ["q90", "q975", COLORS.zinc300, "b80"],
+    ["q10", "q025", COLORS.zinc300, "b80"],
+    ["q75", "q90", COLORS.zinc200, "b50"],
+    ["q25", "q10", COLORS.zinc200, "b50"],
   ] as const) {
     for (const pts of innerEdgeSegments(row, upTo, inner, outer, M)) parts.push(line(pts, color, x(c)));
   }
@@ -660,7 +660,6 @@ export function fanSvg(
     }
   }
   parts.push(close);
-  // 纵轴刻度：M21 时印三套（对应 M95 / M80 / M50），CSS 只显示一套（§0.5 #6）。
   // 纵轴刻度。M21：三套刻度全池相同（量程是全池一个值），引用共享的 <symbol>（§0.5 #6，体积）。
   if (t) {
     parts.push("<use class='tk95' href='#dist-tk95'/><use class='tk80' href='#dist-tk80'/><use class='tk50' href='#dist-tk50'/>");
