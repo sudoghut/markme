@@ -43,7 +43,7 @@ def _patch(
     written: list[list[dict[str, Any]]] = []
     monkeypatch.setattr(R, "price_date_flags", lambda conn, since: flags)
     monkeypatch.setattr(R, "closes_on", lambda conn, d: closes)
-    monkeypatch.setattr(R, "distribution_statuses_for", lambda conn, d, h: done)
+    monkeypatch.setattr(R, "distribution_statuses_for", lambda conn, d, h, syms: done)
     monkeypatch.setattr(R, "sessions_until", lambda cal, d, n: sessions[-n:])
 
     def upsert(conn: Any, rows: list[dict[str, Any]]) -> int:

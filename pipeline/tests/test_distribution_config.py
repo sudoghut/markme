@@ -62,3 +62,15 @@ def test_distribution_invariants_parse() -> None:
 def test_distribution_invariants_not_in_keepalive_file() -> None:
     """上线前不得混进 keepalive 跑的 invariants.sql（表不存在会让它天天红）。"""
     assert "distribution_daily" not in INVARIANTS_SQL.read_text(encoding="utf-8")
+
+
+def test_view_hardcodes_table_horizon() -> None:
+    """v_distribution_latest 里 10 日的标量列写死了 10；改 table_horizon 必须跟一个迁移。"""
+    sql = (
+        Path(__file__).resolve().parents[2]
+        / "supabase"
+        / "migrations"
+        / "0005_return_distribution.sql"
+    ).read_text(encoding="utf-8")
+    h = load_distribution_config().table_horizon
+    assert f"filter (where dd.horizon = {h}) as q50_{h}" in sql

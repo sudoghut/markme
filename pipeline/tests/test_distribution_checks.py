@@ -184,3 +184,25 @@ def test_wrong_dividend_step_caught() -> None:
     raw = _raw(s)
     raw.loc[:20, "adj_close"] = raw.loc[:20, "adj_close"] * 0.85  # 一次凭空的 15% 阶跃
     assert _call(raw, s).status == "bad_bar"
+
+
+def test_fixture_input_passes_range_checks() -> None:
+    """§2.4 规则 5 的「f 不减」容差：low-buy 夹具（4 位原始价、6 位复权价）里 f 在两次除息之间
+    来回微抖（约一半的步是微降），照字面 ``diff(f) >= 0`` 会把它判成 bad_bar。"""
+    from pathlib import Path
+
+    p = Path(__file__).resolve().parent / "fixtures" / "close_anchor" / "input.csv"
+    df = pd.read_csv(p)
+    g = pd.DataFrame(
+        {
+            "date": df["Date"],
+            "open": df["O"],
+            "high": df["H"],
+            "low": df["L"],
+            "close": df["C"],
+            "adj_close": df["AdjClose"],
+        }
+    )
+    f = (g["adj_close"] / g["close"]).to_numpy()
+    assert (f[1:] < f[:-1]).sum() > 100  # 夹具里确实有微降，这条测试才有意义
+    assert C.range_issues(g) == []

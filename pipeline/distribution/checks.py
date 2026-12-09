@@ -73,8 +73,10 @@ MAX_EXTREME_FACTOR = 2.0
 MAX_FACTOR_STEP = 0.10
 #: 复权收盘的最大日间跳变（与价格管道对原始收盘的阈值相同）。
 MAX_ADJ_JUMP = 0.50
-#: f 被认为「下降」的容差：供应商的复权价只稳定到 float32（create-project.md §3.0），不是 0。
+#: f 「下降」容差的底：供应商的复权价只稳定到 float32（create-project.md §3.0）。
 _F_TOL = 1e-6
+#: 复权收盘的最小单位（供应商给 6 位小数）。
+_ADJ_SCALE = 6
 
 
 def range_issues(g: pd.DataFrame) -> list[str]:
@@ -106,7 +108,13 @@ def range_issues(g: pd.DataFrame) -> list[str]:
     # 复权收盘也算进基准，一根 AdjClose 错了 100 倍的行会同时拉低基准而通过。
     if len(f) > 1:
         step = f[1:] / f[:-1]
-        bad_f = (step < 1.0 - _F_TOL) | (step - 1.0 > MAX_FACTOR_STEP)
+        # 「不减」的容差：f 是两个各自舍入过的价格之商（§2.4 规则 5）。
+        eps = (
+            _F_TOL
+            + 10.0**-_PRICE_SCALE / np.minimum(c[1:], c[:-1])
+            + 10.0**-_ADJ_SCALE / np.minimum(a[1:], a[:-1])
+        )
+        bad_f = (step < 1.0 - eps) | (step - 1.0 > MAX_FACTOR_STEP)
         if bool(bad_f.any()):
             out.append(f"复权因子不连续 {int(bad_f.sum())} 处，首个 {d[int(np.argmax(bad_f)) + 1]}")
         jump = np.abs(a[1:] / a[:-1] - 1.0) > MAX_ADJ_JUMP
