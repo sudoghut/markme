@@ -82,7 +82,8 @@ async function load(revalidate: number, today: string): Promise<RatesStatus> {
   }
 
   const latestRow = latest.rows[0] ?? null;
-  // 三张表**全空** = 宏观管道还没回填过：整条不画。只要有一张有数据就画有的那部分。
+  // 三张表**都没有可画的东西** = 宏观管道还没回填过：整条不画。日程只看有没有**未来**会议
+  // （与 M24 之前的语义相同，见 `isEmptyStrip`）。只要有一张有东西就画有的那部分。
   if (isEmptyStrip(latestRow, yields.rows, meetings.rows, today)) {
     return { kind: "hidden" };
   }

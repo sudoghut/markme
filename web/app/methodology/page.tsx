@@ -94,7 +94,7 @@ export default function Methodology() {
         <li>
           <strong className="text-zinc-300">上次 FOMC 的结果</strong>是推出来的，但推的依据只有已发布的数据：
           取会议结束之后<strong className="text-zinc-300">第一个有数据的日子</strong>，看那天的目标区间相对前一天有没有变。
-          变了就是那次加息 / 降息；没变就是<strong className="text-zinc-300">维持不变</strong> ——
+          变了就是那次加息 / 降息（上下沿不同步时写「调整，方向未知」，与「上次变动」同一个口径）；没变就是<strong className="text-zinc-300">维持不变</strong> ——
           美联储维持利率时，数据里不会单独记一笔，「维持」只能这样读出来。
           对 2021–2026 年的 48 场例会回测，这个规则全部成立（含会后第一天是假日的情形）。
           例会之外的紧急调整（日程里没有它）一般只出现在「上次变动」里；
