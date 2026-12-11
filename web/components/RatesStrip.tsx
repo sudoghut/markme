@@ -10,16 +10,64 @@
  *   它的故障不该让整页变成 500（0003 迁移头部记着代码先于迁移上线时 `failClosed` 的后果）。
  * - `ok`：画。每一项各有自己的陈旧标记 —— 三个来源的发布节奏不同，一项陈旧不连累另外两项。
  *
+ * 「上次 FOMC」（docs/add-fomc-outcome.md）紧跟目标区间：会后空档里最可能过时的就是那个区间，
+ * 「区间待更新」要挨着它。画不画、画哪种都由 `lib/rates.ts` 判好（`null` = 不画），这里按 `state` 选文案。
+ *
  * 缺失就是缺失：没有未来会议写「暂无日程」，窗口内无变动写「自（库里最早的数据日期）起无变动」，
  * **不用 0、大数字或编造的日期冒充**（§10.4）。
  */
+import { ExternalLink } from "@/components/ExternalLink";
 import { arrow } from "@/lib/format";
 import {
   rangeText,
   signedBp,
   type RatesStatus,
+  type ChangeKind,
+  type LastMeeting,
   type RatesModel,
 } from "@/lib/rates";
+
+/** 美联储新闻稿列表（固定地址，不解析）。点进去是列表，不是那份声明本身，所以链接文字照实写「新闻稿」。 */
+const FED_PRESS_RELEASES = "https://www.federalreserve.gov/newsevents/pressreleases.htm";
+
+function Arrow({ kind }: { kind: ChangeKind }) {
+  return <span aria-hidden="true">{kind === "up" ? "▲ " : kind === "down" ? "▼ " : ""}</span>;
+}
+
+function LastMeetingBody({ lm }: { lm: LastMeeting }) {
+  let outcome: React.ReactNode;
+  if (lm.state === "decided") {
+    outcome = (
+      <>
+        <Arrow kind={lm.change.kind} />
+        {lm.change.text}
+      </>
+    );
+  } else if (lm.state === "held") {
+    outcome = "维持不变";
+  } else if (lm.state === "today") {
+    outcome = <span className="text-zinc-400">今日公布决议</span>;
+  } else {
+    // 只剩 `pending`：`LastMeeting` 是判别联合，`decided` 必带 `change`，不会落到这里。
+    outcome = (
+      <span className="text-zinc-400">
+        决议已公布 · 区间待更新（
+        <ExternalLink href={FED_PRESS_RELEASES} hint="federalreserve.gov，在新标签页打开">
+          美联储新闻稿
+        </ExternalLink>
+        ）
+      </span>
+    );
+  }
+  return (
+    <>
+      {lm.text}
+      <span className="text-zinc-500"> · </span>
+      {outcome}
+      {lm.stale ? <Stale /> : null}
+    </>
+  );
+}
 
 function Item({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -52,14 +100,18 @@ function Body({ m }: { m: RatesModel }) {
         )}
       </Item>
 
+      {m.lastMeeting ? (
+        <Item label="上次 FOMC">
+          <LastMeetingBody lm={m.lastMeeting} />
+        </Item>
+      ) : null}
+
       {/* 没有目标区间数据时**不写**「上次变动」：那不是「没变过」，是「不知道」。 */}
       {m.range ? (
         <Item label="上次变动">
         {m.lastChange ? (
           <>
-            <span aria-hidden="true">
-              {m.lastChange.kind === "up" ? "▲ " : m.lastChange.kind === "down" ? "▼ " : ""}
-            </span>
+            <Arrow kind={m.lastChange.kind} />
             {m.lastChange.text}
             <span className="text-zinc-500">
               {" "}

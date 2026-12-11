@@ -2,11 +2,11 @@
  * 利率窄条的**全部判断逻辑**（docs/add-rate-policy.md §3 / §4.5）。纯函数，没有 I/O。
  *
  * 为什么单独拿出来：这条窄条有五种状态（正常 / 部分陈旧 / 空表 / 读失败 / 没有日程），
- * 而组件只该负责画。判断逻辑塞进组件里就只能靠肉眼验收 ——
+ * 「上次 FOMC」一项又有自己的五种状态（docs/add-fomc-outcome.md §3.1），而组件只该负责画。判断逻辑塞进组件里就只能靠肉眼验收 ——
  * 拿出来之后 `rates.test.ts` 能逐条断言（`npm test`，CI 的 web job 跑它）。
  *
  * **判加息 / 降息不在这里。** 它只在 Python 管道里做一次、落成 `change_kind` /
- * `change_bp`，这里只读。两份实现就是两个要对齐的地方（BACKLOG 里 `dim_expr` 孪生的教训）。
+ * `change_bp`，这里只读。「上次 FOMC」也只是**挑出该看哪一行**（会后第一行），方向仍读那一行的 `change_kind`。两份实现就是两个要对齐的地方（BACKLOG 里 `dim_expr` 孪生的教训）。
  *
  * 利率一律是**百分数**（4.63 = 4.63%），存的和展示的是同一个单位，这里不做 ×100 / ÷100。
  */
@@ -49,8 +49,14 @@ export type RatesInput = {
   earliest: string | null;
   /** 国债收益率，**日期降序**（调用方按 `order=date.desc` 取）。 */
   yields: YieldRow[];
-  /** `end_date > 今天` 的最早一场；没有时为 `null`。 */
-  nextMeeting: MeetingRow | null;
+  /**
+   * 库里最晚的若干场会议，**任意顺序**。「下次 FOMC」（`end_date > 今天` 的最早一场）与
+   * 「上次 FOMC」（`end_date ≤ 今天` 的最晚一场）都由 `splitMeetings` 从这里分出 ——
+   * 分界放在纯函数里才有测试守着，放在查询字符串里没有（docs/add-fomc-outcome.md §3.1）。
+   */
+  meetings: MeetingRow[];
+  /** 目标区间最近若干行（`date` / `change_kind` / `change_bp`），**任意顺序**。用来找会后第一行。 */
+  recent: ChangeRow[];
 };
 
 export type YieldCell = {
@@ -71,6 +77,8 @@ export type RatesModel = {
    */
   noChangeSince: string | null;
   yields: { cells: YieldCell[]; spread2s10sBp: number | null; stale: boolean } | null;
+  /** `null` = 不画这一项（没有已结束的会议，或看不到会议前后的交界）。 */
+  lastMeeting: LastMeeting | null;
   /** `null` = 没有已知的下次会议（页面写「暂无日程」，不写大数字）。 */
   meeting: {
     text: string;
@@ -80,6 +88,23 @@ export type RatesModel = {
     stale: boolean;
   } | null;
 };
+
+/**
+ * 「上次 FOMC」（docs/add-fomc-outcome.md §3.1）：
+ *
+ * - `decided`：会后第一行标了变动（`change` 非空）；
+ * - `held`：会后第一行没有变动 —— **维持不变**，由数据推出；
+ * - `today`：今天就是会议最后一天，会后还没有任何一行；
+ * - `pending`：会议已结束，会后还没有任何一行（决议已公布、区间待更新）。
+ */
+export type LastMeeting = {
+  text: string;
+  /** 日程本身陈旧（与「下次 FOMC」同一个判法）：这一项把日程当事实用，所以也要标。 */
+  stale: boolean;
+} & (
+  | { state: "decided"; change: { kind: ChangeKind; text: string } }
+  | { state: "held" | "today" | "pending"; change: null }
+);
 
 /** 整条的最终状态，组件据此选画法。 */
 export type RatesStatus =
@@ -103,6 +128,79 @@ export function changeText(kind: ChangeKind, bp: number | null): string {
 export function meetingText(m: MeetingRow): string {
   const md = (d: string) => d.slice(5);
   return m.start_date === m.end_date ? md(m.end_date) : `${md(m.start_date)} ~ ${md(m.end_date)}`;
+}
+
+/**
+ * 从一份任意顺序的日程里分出「上次」（`end_date ≤ today` 的最晚一场）与
+ * 「下次」（`end_date > today` 的最早一场）。同一个 `today` 切开，两者正好互补：
+ * 会议最后一天，它是「上次」，「下次」已是再下一场。
+ */
+export function splitMeetings(
+  meetings: MeetingRow[],
+  today: string,
+): { last: MeetingRow | null; next: MeetingRow | null } {
+  let last: MeetingRow | null = null;
+  let next: MeetingRow | null = null;
+  for (const m of meetings) {
+    if (m.end_date <= today) {
+      if (last === null || m.end_date > last.end_date) last = m;
+    } else if (next === null || m.end_date < next.end_date) {
+      next = m;
+    }
+  }
+  return { last, next };
+}
+
+/**
+ * 「上次 FOMC」的结果（docs/add-fomc-outcome.md §3.1）。`recent` 任意顺序。
+ *
+ * - A = `recent` 里 `date > E` 的行中**日期最小**的那一行。按最小值取，不按数组位置：
+ *   调用方是降序取回的，在降序数组上「第一个 > E」是最新一行，会把加息后的平静日读成「维持」。
+ * - 必须有 `date ≤ E` 的行（B）：没有它，A 可能是窗口首行，它的 `change_kind` 为空只因为没有前值，
+ *   读成「维持」就是编造。看不到会前会后的交界，就不说。
+ */
+export function lastMeetingOutcome(
+  m: MeetingRow | null,
+  recent: ChangeRow[],
+  today: string,
+  staleFomcDays: number,
+): LastMeeting | null {
+  if (m === null) return null;
+  const e = m.end_date;
+  let a: ChangeRow | null = null;
+  let hasBefore = false;
+  for (const r of recent) {
+    if (r.date <= e) hasBefore = true;
+    else if (a === null || r.date < a.date) a = r;
+  }
+  if (!hasBefore) return null;
+  const base = {
+    text: meetingText(m),
+    stale: isStale(m.fetched_at.slice(0, 10), today, staleFomcDays),
+  };
+  if (a !== null) {
+    return a.change_kind === null
+      ? { ...base, state: "held", change: null }
+      : {
+          ...base,
+          state: "decided",
+          change: { kind: a.change_kind, text: changeText(a.change_kind, a.change_bp) },
+        };
+  }
+  return { ...base, state: today === e ? "today" : "pending", change: null };
+}
+
+/**
+ * 三张表都没有可画的东西 = 宏观管道还没回填过：整条不画（`RatesStatus` 的 `hidden`）。
+ * 日程「没有东西」指**没有未来会议**（与引入整份日程之前的语义相同）。
+ */
+export function isEmptyStrip(
+  latest: RatePolicyRow | null,
+  yields: YieldRow[],
+  meetings: MeetingRow[],
+  today: string,
+): boolean {
+  return latest === null && yields.length === 0 && splitMeetings(meetings, today).next === null;
 }
 
 /**
@@ -143,7 +241,8 @@ export function buildModel(
   stale: StaleAfterDays,
   today: string,
 ): RatesModel {
-  const { latest, lastChange, nextMeeting, earliest } = input;
+  const { latest, lastChange, earliest } = input;
+  const { last, next: nextMeeting } = splitMeetings(input.meetings, today);
 
   const range =
     latest === null
@@ -192,7 +291,9 @@ export function buildModel(
           stale: isStale(nextMeeting.fetched_at.slice(0, 10), today, stale.fomc),
         };
 
-  return { range, lastChange: change, noChangeSince, yields, meeting };
+  const lastMeeting = lastMeetingOutcome(last, input.recent, today, stale.fomc);
+
+  return { range, lastChange: change, noChangeSince, yields, lastMeeting, meeting };
 }
 
 /** 带符号的 bp：`+25bp` / `−13bp`（真减号，同 `lib/format.ts`），0 写 `0bp`。 */
