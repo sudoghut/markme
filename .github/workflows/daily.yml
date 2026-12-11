@@ -44,7 +44,7 @@ name: daily
 # 跨午夜 UTC 的那几条必须写 `2-6`（周二到周六）：02:00Z 周六 = 21:00 ET 周五。
 # **M22 起，准时的触发来自 Vercel Schedules**（docs/add-vercel-schedule-trigger.md）：
 # 2026-12 实测这些 cron 迟到 5–10 小时，上表的「迟到 3h」已经不是生产里的上限。
-# Vercel 按美东时间 POST /api/dispatch/daily → workflow_dispatch（17:05 / 21:45 / 22:45 / 09:05 ET，+0–15 分钟）。
+# Vercel 按美东时间 POST /api/dispatch/daily → workflow_dispatch；时刻表只在 web/vercel.json 一处（由 test_vercel_schedules.py 绑住）。
 # 下面的 cron **一条不删**，降级为兜底：Vercel 那一侧出任何问题，行为退回「只有这些 cron」的状态。
 # 两路撞上无害 —— 并发组排队，拿到定稿后的跑记 skipped_already_done。
 on:
