@@ -294,7 +294,6 @@ Review 闸门产出的 nice-to-have：**不阻塞当前里程碑，但也不该�
   public repo 的 artifact 任何登录 GitHub 的人都能下载。`public` 本来就对 anon 可读，`private` 只有 `runs` / `fetch_state` / `macro_fetch_state`（运行记录；`heartbeat.yml` 第 99 行的注释「private 两张」已过时），
   敏感度低；若以后 `private` 里放进更敏感的东西，备份要加密或改存处。
 - `create-project.md` §8.5 触发凭证泄露处置的措辞（M22 闸门 A 第 7 轮 minor，都不改变处置结论）：
-  第 2 步还应列 `--status pending` / `waiting`（被并发组挡住的跑），并在在跑的结束后再列一次；
   第 4 步「结论是 `ok`」混了两层 —— `cancelled` 是 GitHub 的 run 结论，`ok` / `skipped_*` / `partial` 是管道状态（看日志或 `private.runs`，跳过的跑在 GitHub 上照样是 success）；
   第 5 步「不变式只看最新的 D」不准（单调、有限、30 行三条扫全表，只有收盘对账与可重试状态看最新 D），结论不变；
   行数核对「启用标的数 × 30」在窗口内增删过标的时，旧日期的期望值不同。

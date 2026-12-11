@@ -59,9 +59,9 @@ Vercel Schedules（America/New_York）
 - Vercel 文档说一次运行**可能重复投递**，同理无害。
 - Vercel 对 path 目标**不重试**。一次 dispatch 失败的后果是「回到今天的状态」：下一个 Vercel 槽或迟到的 GitHub cron 补上。
 
-### 3.3 时刻表（全部 `timezone: "America/New_York"`；实际开始 = 预定时刻 + 0–15 分钟）
+### 3.3 时刻表（全部 `timezone: "America/New_York"`；正常落点 = 预定时刻 + 0–15 分钟的 jitter）
 
-| 名字 | cron（ET） | 实际落点 | 目的 | 依据 |
+| 名字 | cron（ET） | 正常落点 | 目的 | 依据 |
 |---|---|---|---|---|
 | `daily-provisional` | `5 17 * * 1-5` | 17:05–17:20 | 收盘 +1h 出临时值 | 全日市闸门 2 在 16:00 + `settle_minutes`(60) = 17:00 放行 |
 | `daily-final` | `45 21 * * 1-5` | 21:45–22:00 | 当晚定稿 | 21:30 = 收盘 + `final_settle_minutes`(330) |
@@ -76,6 +76,12 @@ Vercel Schedules（America/New_York）
 - 半日市（13:00 收盘）：闸门 14:00 放行、18:30 定稿。17:05 那一跑出临时值，21:45 那一跑定稿 —— 都覆盖到。
 - 假日、周末的晚间槽不存在（`1-5`）；假日当天的晚间槽照样触发，由闸门判 `skipped_*`，无害。
 - 用量：工作日 7 次、周末 2 次，约 170 次/月，远低于 Hobby 的 5,000。
+- **「正常落点」不是硬保证。** Vercel 文档（`schedules/concepts` 的 late and missed runs）：平台没能按时投递时，一次运行会**迟到补投**，
+  直到过期（jitter 窗口 + 两次运行的最短间隔）才跳过 —— 对每天一次的槽，这意味着最多可能晚将近一天。
+  **这不影响正确性，只影响准时**：管道的每个决定都按**它实际开始那一刻的墙上时间**重新判（闸门 2、定稿时刻、`vendor_grace`、
+  分布的 22:30 截止与 09:00 复核、终态幂等），从不读「这是哪一槽」。迟到的一跑落在哪个时刻，就等价于那个时刻的一次手动 dispatch：
+  要么做那个时刻该做的事，要么 `skipped_*` 空转。17:05 那一槽迟到过了 ET 午夜，上一个 session 还没全员定稿就是一次定稿跑，否则 `skipped_*`；分布槽迟到到次日上午，算的就是那时规则 1 选出的 D。
+  所以本表与 §5 的排期测试保证的是「**按时投递时**每一槽都有用」，不保证每一槽都按时；按时性的退路仍是下一槽与 GitHub cron。
 - **这张表由测试绑住**（§5），不靠读者心算：改 `settle_minutes`、`final_settle_minutes`、`vendor_deadline_et`
   或 `vercel.json` 任何一边，落点不再成立时测试变红。
 
@@ -169,6 +175,13 @@ Vercel Schedules（America/New_York）
 4. **验收**（上线后第一个交易日）：`gh run list --workflow daily.yml --event workflow_dispatch`（时间是 UTC）里，
    17:05–17:20 ET 与 21:45–22:00 ET 两个窗口各**开始**一跑 —— 验的是触发链路，**不论那一跑的状态**：
    迟到的 GitHub cron 可能先定稿或占了队列（于是记 `skipped_already_done` / `cancelled`），供应商慢时记 `stale_vendor`，都不是触发的问题。
-   正常情况下第一跑的日志（或 `private.runs`）是 `ok_preliminary`，第二跑是 `ok`。实测的落点与 Vercel Schedules 页面的运行历史一起记进 `reviews/M22.md`。
+   正常情况下第一跑的日志（或 `private.runs`）是 `ok_preliminary`，第二跑是 `ok`。
+   某个窗口里没有出现 run 时，先看 Vercel 项目的 Schedules 运行历史：那一槽若是**迟到补投**（§3.3）或根本没投递，是 Vercel 侧的按时性问题，
+   不是触发链路坏了；若投递了而返回非 2xx，按 §3.4 的状态码排查：
+   - 401：route 自己回的是 JSON `{"ok":false}` → `CRON_SECRET` 不对，或设了之后**没重新部署**（它在构建期读取）；
+     回的是 Vercel 的认证页而不是 JSON → 被 Deployment Protection 拦在 route 之前（第 3 步那段）。
+   - 503：两条 env 之一没配（或 `CRON_SECRET` 短于 16 字符）；两条都配了仍是 503 → `config/app.yaml` 的 `site.repo_url` 解析不出。
+   - 500：函数包里缺了 `config/*.yaml`，模块加载即失败（§3.4）。
+   - 502：GitHub 那一侧的错，看 Vercel 日志里 `[dispatch]` 那行的状态码（401 = PAT 失效或过期，403 = 权限不够，404 = 仓库或文件不对，422 = ref 不对）。实测的落点与 Vercel Schedules 页面的运行历史一起记进 `reviews/M22.md`。
 
 回滚：删掉 `web/vercel.json` 里的 `schedules`（或在 Vercel 控制台把它们设为 Inactive），GitHub cron 原样在跑。

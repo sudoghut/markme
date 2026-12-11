@@ -1383,8 +1383,11 @@ fork PR 置 0：无条件置 1 会让每一个外部贡献者的第一个 PR 都
   1. GitHub 上吊销该 PAT。**暴露起点**取该 PAT 的创建时刻（不知道更准的就用它），写成带时区偏移的时刻（如 `2026-12-11T09:00:00-05:00`）——
      SQL Editor 按 UTC 解释不带偏移的字面量。
   2. `gh workflow list --all`：**所有** workflow 里凡是 `disabled_manually` 的（你自己有意停掉的除外），逐个重新启用。
-     再看 `gh run list --status in_progress` / `--status queued`：攻击者发起、还没跑完的 run 等它们结束（或取消）再往下走 ——
-     吊销 PAT 不会取消已在跑的 run，改密码也不会断开已有的连接。
+     再列出**所有未完成**的 run：`gh run list -L 1000 --json databaseId,workflowName,status --jq '.[] | select(.status != "completed")'`
+     （不按状态逐个列：`in_progress` / `queued` / `pending` / `waiting` / `requested` / `action_required` 都算；`gh run list` 默认只列 20 条，
+     攻击者刷一批 run 就能把要找的挤出去）。**全部取消** —— 攻击者用的就是你的 PAT，run 的发起人显示的也是你，分不出来；
+     `action_required` 的不要批准（它不会自己结束，只能取消）。**然后再列一遍、为空**才往下走 ——
+     吊销 PAT 不会取消已发起的 run；排着队的 run 若在第 3 步之后才开始，拿到的就是**新的**写库凭证；改密码也不会断开已有的连接。
   3. 按「写凭证疑似泄露」一条轮换 `pipeline_writer`。
   **第 4、5 步的手动 dispatch 一次只发一个，`gh run watch` 等它跑完再发下一个，并逐个看结果。** 两个 workflow 都按并发组排队，
   同组只留一个等待中的跑 —— 连着发，中间的会被标 `cancelled`（M22 起这在日常是无害的，在这里就是漏修）。
