@@ -31,6 +31,7 @@ import {
 import { loadDistribution } from "@/lib/distributionData";
 import { loadRates } from "@/lib/ratesData";
 import { poolColumns } from "@/lib/columns";
+import { JUMP_SRC, jumpEnabled } from "@/lib/jump";
 import { parseSort, sortRows } from "@/lib/sort";
 import { MARKET_TZ_LABEL, daysBetween, todayISO } from "@/lib/market";
 import { rest, type MetricRow, type PriceRow, type StrengthRow, type SymbolRow } from "@/lib/supabase";
@@ -272,10 +273,15 @@ export default async function Dashboard({
                 orderLabel={`按${orderCol?.label ?? "代码"}${sort.dir === "asc" ? "升序" : "降序"}`}
                 staleD={d !== null && d !== asOf ? d : null}
                 note={driftNote(shownSpecHashes(dist.rows, rows))}
+                jump={jumpEnabled(distColumn?.mode)}
               />
             );
           })()
         )}
+
+        {/* 小图 ↔ 表格行定位（docs/add-card-row-link.md）：静态文件，不是客户端组件，不进 First Load JS，
+            也不进 HTML 体积（内联会在 HTML 与 RSC flight 里各出现一次）。只在入口存在时加载。 */}
+        {jumpEnabled(distColumn?.mode) ? <script src={JUMP_SRC} defer /> : null}
 
         <footer className="mt-10 border-t border-ink-800 pt-4 text-xs leading-relaxed text-zinc-600">
           <a href="/methodology" className="text-zinc-400 underline underline-offset-2">方法论与口径</a>

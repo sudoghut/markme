@@ -2,6 +2,8 @@
  * 收益分布板块（docs/add-return-distribution.md §4、§5）。**只画，不判断** —— 判断在 `lib/distribution.ts`。
  *
  * 全部是 Server Component，**零新增客户端 JS**（§7）：`<title>`、`<details>`、`<pattern>` 都是原生能力。
+ * 唯一的例外是 M23 的小图 ↔ 表格行定位：一个静态脚本 `public/jump.js`，不是客户端组件（docs/add-card-row-link.md）。
+ * 这里只输出它要的属性与按钮（约定见 `lib/jump.ts`）。
  */
 import type { CSSProperties } from "react";
 import type { SkillPoint } from "@/lib/config";
@@ -26,6 +28,7 @@ import {
   type Quantiles,
 } from "@/lib/distribution";
 import { Missing } from "./widgets";
+import { JUMP_HINT, toRowLabel } from "@/lib/jump";
 
 const DOT_PATTERN = "dist-dots";
 
@@ -135,6 +138,7 @@ function Card({
   M,
   lowers,
   axes,
+  jump,
 }: {
   symbol: string;
   row: DistRow | undefined;
@@ -143,11 +147,13 @@ function Card({
   M: number | null;
   lowers: number[];
   axes: AxisSet;
+  /** 输出定位入口（`jumpEnabled`，docs/add-card-row-link.md §4.1）。 */
+  jump: boolean;
 }) {
   const st = cardState(row, poolMissing);
   const q10 = st.kind === "ok" && st.upTo >= TABLE_HORIZON && row ? quantilesAt(row, TABLE_HORIZON) : null;
   return (
-    <figure className="m-0 w-[136px]">
+    <figure className="m-0 w-[136px]" data-c={jump ? symbol : undefined}>
       {/* 标题区：固定两行、高 32px（§5.2），所以同一行网格里 SVG 顶边对齐 */}
       <figcaption className="h-8 text-xs leading-4">
         <span className="block overflow-hidden text-ellipsis whitespace-nowrap">
@@ -174,6 +180,9 @@ function Card({
           </div>
         )}
       </div>
+      {/* 键盘入口（docs/add-card-row-link.md §4.2）：空的、铺满、不接鼠标，只负责能被 Tab 到与画焦点框；
+          必须是 <figure> 的最后一个子元素（读屏顺序：标题 → 扇面 → 这个按钮）。鼠标点击由脚本在 <figure> 上委托。 */}
+      {jump ? <button className="jump" aria-label={toRowLabel(symbol)} /> : null}
     </figure>
   );
 }
@@ -192,6 +201,7 @@ export function DistributionArray({
   orderLabel,
   staleD,
   note,
+  jump,
 }: {
   items: ArrayItem[];
   /** 三个量程（最外层 95% / 80% / 50%，§0.5 #5）；没有可画的行时为 null。 */
@@ -204,6 +214,8 @@ export function DistributionArray({
   staleD: string | null;
   /** 漂移句（§4.2，按正在展示的行的 spec_hash 选，`driftNote`）。 */
   note: string;
+  /** 输出定位入口（`jumpEnabled`）。 */
+  jump: boolean;
 }) {
   // 与构建期核验同一个函数（缺任何一个期限就抛 —— 而构建期核验已经保证了它不缺）。
   const lowers = bandLowers(skill);
@@ -240,11 +252,13 @@ export function DistributionArray({
           日只作示意；各期限均未检验，见方法论）
         </p>
         <p>外缘虚线：未验证（见方法论）；标题旁的 ★ 同上表，表示今日三强（20 日动量），与分布无关</p>
+        {/* 必须是最后一个 <p>：默认 display:none，后面若还有兄弟，space-y 照样给它上边距，禁用 JS 时会差 2px（§4.2） */}
+        {jump ? <p className="jump-hint">{JUMP_HINT}</p> : null}
       </div>
       {axes ? <BandToggles /> : null}
       <div className="mt-3 grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fill, 136px)" }}>
         {items.map((it) => (
-          <Card key={it.symbol} {...it} M={M} lowers={lowers} axes={axes} />
+          <Card key={it.symbol} {...it} M={M} lowers={lowers} axes={axes} jump={jump} />
         ))}
       </div>
       <DetailsTables items={items} skill={skill} note={note} />
