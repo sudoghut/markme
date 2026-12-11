@@ -1,0 +1,39 @@
+{
+  "schedules": {
+    "daily-provisional": {
+      "schedule": "5 17 * * 1-5",
+      "timezone": "America/New_York",
+      "path": "/api/dispatch/daily"
+    },
+    "daily-final": {
+      "schedule": "45 21 * * 1-5",
+      "timezone": "America/New_York",
+      "path": "/api/dispatch/daily"
+    },
+    "daily-late": {
+      "schedule": "45 22 * * 1-5",
+      "timezone": "America/New_York",
+      "path": "/api/dispatch/daily"
+    },
+    "daily-morning": {
+      "schedule": "5 9 * * *",
+      "timezone": "America/New_York",
+      "path": "/api/dispatch/daily"
+    },
+    "distribution-evening": {
+      "schedule": "35 22 * * 1-5",
+      "timezone": "America/New_York",
+      "path": "/api/dispatch/distribution"
+    },
+    "distribution-late": {
+      "schedule": "15 23 * * 1-5",
+      "timezone": "America/New_York",
+      "path": "/api/dispatch/distribution"
+    },
+    "distribution-morning": {
+      "schedule": "35 9 * * *",
+      "timezone": "America/New_York",
+      "path": "/api/dispatch/distribution"
+    }
+  }
+}

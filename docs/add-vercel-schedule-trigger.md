@@ -143,21 +143,21 @@ Vercel Schedules（America/New_York）
 
 每一项完成后过两道闸门（`AGENTS.md`），干净了才做下一项。
 
-- [ ] **1. 本计划**：`docs/add-vercel-schedule-trigger.md`、根 `README.md` 计划清单登记、`docs/reviews/M22.md`。
+- [x] **1. 本计划**：`docs/add-vercel-schedule-trigger.md`、根 `README.md` 计划清单登记、`docs/reviews/M22.md`。
 - [ ] **2. 实现**
-  - [ ] `web/lib/dispatch.ts`：鉴权、白名单、解析 `repo_url`、调 GitHub、把结果映射成 §3.4 的状态码。
-  - [ ] `web/app/api/dispatch/[workflow]/route.ts`：薄壳，`POST` only，`dynamic = "force-dynamic"`。
-  - [ ] `web/vercel.json`：§3.3 的七条 `schedules`（Root Directory 是 `web/`，所以文件放这里）。
-  - [ ] `web/lib/dispatch.test.ts`（`npm test`）：§3.4 表里每一行；发给 GitHub 的 URL / method / headers / body；
+  - [x] `web/lib/dispatch.ts`：鉴权、白名单、解析 `repo_url`、调 GitHub、把结果映射成 §3.4 的状态码。
+  - [x] `web/app/api/dispatch/[workflow]/route.ts`：薄壳，`POST` only，`dynamic = "force-dynamic"`。
+  - [x] `web/vercel.json`：§3.3 的七条 `schedules`（Root Directory 是 `web/`，所以文件放这里）。
+  - [x] `web/lib/dispatch.test.ts`（`npm test`）：§3.4 表里每一行；发给 GitHub 的 URL / method / headers / body；
         `vercel.json` 的每条 path 都落在白名单里、白名单里的每个文件都存在且声明了 `workflow_dispatch`。
-  - [ ] `pipeline/tests/test_vercel_schedules.py`：读 `web/vercel.json` 与 `config/app.yaml`，
+  - [x] `pipeline/tests/test_vercel_schedules.py`：读 `web/vercel.json` 与 `config/app.yaml`，
         对 EDT / EST 各一个交易日、全日市与半日市，**按 1 分钟粒度扫 0–15 分钟 jitter**，用 `calendar_gate.when_to_run` 断言：
         `daily-provisional` 每个落点都放行；有一槽每个落点都 ≥ 定稿时刻；有一槽每个落点都 ≥ `vendor_deadline_et` 且 < ET 午夜；
         每条 distribution 槽的最早落点晚于它所跟的 daily 槽的最晚落点 + 5 分钟；**晚间的 distribution 槽每个落点都 ≥ `vendor_deadline_et`
         且 < ET 午夜**（否则 `run_distribution` 判「供应商结算时刻还没到」空转）；早上的 distribution 槽 ≥ `RECHECK_AT`；
         所有条目 `timezone == "America/New_York"`。
-  - [ ] `daily.yml`、`distribution.yml` 头部各加一段：准时触发来自 Vercel（指向本文），cron 降级为兜底，所以不删。
-  - [ ] 变异测试：逐条还原鉴权、白名单、时刻表，确认被对应测试抓到。
+  - [x] `daily.yml`、`distribution.yml` 头部各加一段：准时触发来自 Vercel（指向本文），cron 降级为兜底，所以不删。
+  - [x] 变异测试：逐条还原鉴权、白名单、时刻表，确认被对应测试抓到。
 - [ ] **3. 合并**：开 PR、rebase merge、删分支。
 
 ## 6. 上线（合并之后，需要用户在 GitHub / Vercel 控制台各做一步）

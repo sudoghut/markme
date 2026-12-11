@@ -297,3 +297,4 @@ Review 闸门产出的 nice-to-have：**不阻塞当前里程碑，但也不该�
   第 4 步「结论是 `ok`」混了两层 —— `cancelled` 是 GitHub 的 run 结论，`ok` / `skipped_*` / `partial` 是管道状态（看日志或 `private.runs`，跳过的跑在 GitHub 上照样是 success）；
   第 5 步「不变式只看最新的 D」不准（单调、有限、30 行三条扫全表，只有收盘对账与可重试状态看最新 D），结论不变；
   行数核对「启用标的数 × 30」在窗口内增删过标的时，旧日期的期望值不同。
+- （pre-existing，M22 实现闸门 A 顺带发现）`web/app/api/revalidate/route.ts` 用 `!==` 比较 token（非恒定时间）；`web/middleware.ts` 的 matcher 前瞻 `api` 也排除了 `/apixyz` 这类非 `/api/` 路径。
