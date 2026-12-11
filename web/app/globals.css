@@ -210,3 +210,55 @@
   justify-content: center;
   justify-items: end;
 }
+
+/* ── 小图 ↔ 表格行定位（M23，docs/add-card-row-link.md）─────────────────
+   **全部写在 `@layer components` 之外**：`.jump-hit` 只出现在 `public/jump.js` 里，
+   Tailwind 的 content 不扫 `public/`，进层就会被静默删掉。
+   **不碰 `box-shadow` 与 `background-image`**：前者是冻结列的分隔线（不能跨规则叠加，写了就整条盖掉），
+   后者是三强在冻结格上的重放层。高亮只动 `background-color`，焦点框只用 `outline`。不设 `z-index`。
+   入口（按钮、说明句、手形与悬停）只在 `@media (scripting: enabled)` 里出现：禁用 JS 时逐像素同 M22。 */
+.jump {
+  display: none;
+  position: absolute;
+  inset: 0;
+  pointer-events: none; /* 只负责被 Tab 到与画焦点框；鼠标点击穿过去，扇面的悬停提示照常 */
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+.jump-hint { display: none; }
+@media (scripting: enabled) {
+  .jump { display: block; }
+  .jump-hint { display: block; }
+  /* relative 写在这里而不是类名里：省 HTML 字节（lib/jump.ts「体积」） */
+  figure[data-c], td.jr { position: relative; cursor: pointer; }
+  /* 卡片里那个 1px ink-700 外框是行内样式，不动它；悬停轮廓画在 <figure> 外 2px。 */
+  figure[data-c]:hover { outline: 1px solid theme(colors.zinc.600); outline-offset: 2px; }
+  /* 标题里的代码是 figcaption 中唯一的 text-zinc-200 */
+  figure[data-c]:hover figcaption .text-zinc-200 { text-decoration: underline; text-underline-offset: 2px; }
+  td.jr:hover { background-color: theme(colors.ink.800); }
+}
+/* 焦点规则写在悬停之后：两者同时成立时显示焦点框。 */
+.jump:focus-visible,
+figure[data-c]:focus-visible { outline: 2px solid theme(colors.zinc.300); outline-offset: 2px; }
+/* 格子与行表头贴着滚动框：外描边会被剪掉，用内描边。 */
+td.jr > .jump:focus-visible,
+th[data-s]:focus-visible { outline: 2px solid theme(colors.zinc.300); outline-offset: -2px; }
+/* 程序移过去的焦点（鼠标触发时）不画浏览器默认的那一圈；悬停中的卡片保留悬停轮廓。 */
+th[data-s]:focus:not(:focus-visible),
+figure[data-c]:focus:not(:focus-visible):not(:hover) { outline: none; }
+
+/* 落地反馈：1.6s 淡出，**不用 forwards** —— 最后一帧就是单元格原来的样子。
+   冻结格全程不透明（结构不变量 1），用 color-mix 算出「ink-950 上叠 8% 白」的实色。 */
+@keyframes jump-hit { from { background-color: rgb(255 255 255 / 8%); } to { background-color: transparent; } }
+@keyframes jump-hit-frozen {
+  from { background-color: color-mix(in srgb, #fff 8%, theme(colors.ink.950)); }
+  to { background-color: theme(colors.ink.950); }
+}
+.jump-hit > td, figure.jump-hit { animation: jump-hit 1.6s ease-out; }
+.jump-hit > th { animation: jump-hit-frozen 1.6s ease-out; }
+/* 减少动效：全局规则把动画关掉，这里让同样的底色静态地停着，直到下一次定位（脚本先摘掉上一个）。 */
+@media (prefers-reduced-motion: reduce) {
+  .jump-hit > td, figure.jump-hit { background-color: rgb(255 255 255 / 8%); }
+  .jump-hit > th { background-color: color-mix(in srgb, #fff 8%, theme(colors.ink.950)); }
+}

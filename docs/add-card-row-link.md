@@ -4,7 +4,7 @@
 > 把这只标的的那一行滚到表头下方，并闪一下。反过来，表格里这一行的「10日区间」格子能跳回它的小图。
 > **URL 始终不变**，守住 `create-project.md` §10.2「链接不带片段」。浏览器的「后退」能精确回到出发的位置。
 >
-> 撰写日期：2026-12-11。状态：**设计，实现中**（分支 `m23-card-row-link`）。闸门记录：[`reviews/M23.md`](./reviews/M23.md)。
+> 撰写日期：2026-12-11。状态：**已实现**（分支 `m23-card-row-link`；实测见 §7）。闸门记录：[`reviews/M23.md`](./reviews/M23.md)。
 > 用户 2026-12-11 的要求：「小图部分是否可以点击跳到上方的标的上。请从设计师的角度考虑怎么设计互动是最优的。」
 
 ## 1. 读者要做的事
@@ -76,7 +76,7 @@
 鼠标与键盘分开处理，因为两者要的东西不同。
 
 **鼠标：在 `<figure>` 上点。**
-- 卡片带 `data-c="NVDA"`。脚本在 `document` 上挂**一个**点击监听器，用 `closest("[data-c],td.jr")` 找到入口，然后定位。
+- 卡片带 `data-c="NVDA"`。脚本在 `document` 上挂**一个**点击监听器，用 `closest("figure[data-c],td.jr")` 找到入口，然后定位。
 - 目标是行表头 `<th data-s="NVDA">`（只在分布 `ok` 时输出，§4.1）。它每一行都有，所以「数据缺失」行也能被定位到。
 - 不往卡片上盖任何东西。所以扇面 SVG 自己的 `<title>` 悬停提示（「80% 区间 … / 95% 区间 …」）照样出来，也不用为了保住提示再复制一份 `title`（§2 体积）。标题文字可以**拖选**复制；双击选词的第一下已经是一次点击，会先定位 —— 这一点接受。
 - **不触发**定位的情况：
@@ -85,15 +85,15 @@
   - **鼠标**点击（`event.detail > 0`）时页面上有非空的文字选择：读者在拖选文字，不是在点卡片。键盘触发的 click（`detail === 0`）不看选择 —— 页面别处残留的选择不能吞掉键盘操作。
 
 **键盘：卡片里一个透明按钮。**
-- `<figure>` 的**最后一个子元素**是 `<button type="button" class="jump" aria-label="在上表定位 NVDA">`，按钮内容为空。
-- 样式：`position:absolute; inset:0` 铺满卡片（`figure` 加 `relative`），`pointer-events:none`。所以它不挡鼠标，只负责两件事：
+- `<figure>` 的**最后一个子元素**是 `<button class="jump" aria-label="表中定位 NVDA">`，按钮内容为空。不写 `type="button"`：页面上没有 `<form>`，默认的 submit 无处可交，省下的字节是体积余量（§7）。
+- 样式：`position:absolute; inset:0` 铺满卡片（`figure[data-c]` 的 `position: relative` 写在 CSS 的 `scripting` 媒体查询里，不进类名，省体积），`pointer-events:none`。所以它不挡鼠标，只负责两件事：
   1. 能被 Tab 到；
   2. 画焦点框：`:focus-visible` 时 `outline: 2px solid zinc-300`，偏移 2px。
 - 按 Enter 或空格会在按钮上派发 click，冒泡到同一个监听器。
 - **为什么放在最后、不包住内容**：按钮的内容模型只允许短语内容，`<figure>`、`<svg role="img">` 都不能放进去。放进 `<figcaption>` 的话，标题是两行 `overflow:hidden` 的 `<span>`，按钮只能落在它们旁边、被挤进 32px 高的标题区，铺不满整张卡。放成 `<figure>` 的最后一个子元素，读屏的阅读顺序是：
   1. 标题；
   2. 扇面摘要；
-  3. 「在上表定位 NVDA」。
+  3. 「表中定位 NVDA」。
 - **为什么是按钮不是链接**：这里没有、也**不应该有**一个可分享的目的地（§2 第一行）。链接会提供「复制链接地址」和「在新标签打开」，两者都会把片段带出页面；按钮不会。语义上，它是「在本页定位」这个动作。
 
 **可发现性**（不靠读者碰运气）：
@@ -103,7 +103,7 @@
 **落点**（就是 §3 实测的那套）：
 1. `history.pushState(null, "")`：**URL 不变**，只多一条历史记录，于是「后退」能回到出发处。浏览器会按历史条目恢复文档的滚动位置，§3 实测是精确的。
    - 第一个参数传 `null`，是让 Next 自己补上它的内部状态（hydration 之后 Next 的补丁已装上；hydration 之前存下的是原生 null 状态，Next 的 `onPopState` 对它直接返回，同样不会重载）（`__NA` 与路由树，见 `next/dist/client/components/app-router.js` 里打的 `pushState` 补丁）。这样「后退」「前进」时，Next 的 `popstate` 处理走的是正常的恢复路径，不是 `location.reload()`。
-2. 框内：如果目标行没有完整露在 sticky 表头下方，把框滚到「这一行的顶边 = 表头底边 + 8px」，结果夹在 `[0, 最大滚动量]` 之内。**已经完整可见就不动**，省一次无谓的位移。横向滚动位置不动：代码列是冻结的，总在视野里。
+2. 框内：如果目标行没有完整露在 sticky 表头下方，把框滚到「这一行的顶边 = 表头底边 + 8px」（表头底边 = 框顶 + `<thead>` 的高度：钉住的是表头的**格子**，`<thead>` 元素本身会随框滚走，它的矩形不能拿来比），结果夹在 `[0, 最大滚动量]` 之内。**已经完整可见就不动**，省一次无谓的位移。横向滚动位置不动：代码列是冻结的，总在视野里。
 3. 文档：把表格框的顶边滚到视口 y=8。
 4. 滚动方式：`behavior: "instant"`。不做平滑滚动：跨过约 900–2000px 的平滑滚动在这里只是让人等；这样 `prefers-reduced-motion` 也不用分情况。
 5. **连续定位**：每一次定位各推一条历史记录，所以「后退」一次只退一步，按原路逐个经过之前的落点，与连续点了几个页内链接的体验一样。这是有意的：每一步都是读者自己走过的位置。
@@ -128,7 +128,7 @@
 
 ### 4.3 表格行 → 小图
 
-- 「10日区间」那一格：`<td>` 加类 `jr` 与 `relative`（不带代码：脚本从同一行的 `th[data-s]` 读，省体积）；最后一个子元素是同样的透明按钮，`aria-label="查看 NVDA 的 1–30 日分布"`。按钮的焦点框用内描边（`outline-offset:-2px`），因为格子贴着滚动框，外描边会被剪掉。
+- 「10日区间」那一格：`<td>` 加类 `jr`（`relative` 同样写在 CSS 里；不带代码：脚本从同一行的 `th[data-s]` 读，省体积）；最后一个子元素是同样的透明按钮，`aria-label="NVDA 的分布小图"`。按钮的焦点框用内描边（`outline-offset:-2px`），因为格子贴着滚动框，外描边会被剪掉。
 - 鼠标悬停时光标变成手形，格子底色变成 `ink-800`。
 - 这一格本来就是那张小图在 h = 10 处的截面，跳到整条扇子是它最自然的延伸。不另加图标，不挤占已经很紧的表格宽度（`add-return-distribution.md` §4.2，M19 实测的 1104px）。
 - 「10日区间」格里有 `title` 悬停提示（`DistRangeCell`）。按钮不挡鼠标，所以提示照旧。
@@ -162,10 +162,10 @@
 |---|---|
 | 脚本 | **`web/public/jump.js`**：静态文件，`page.tsx` 在阵列之后输出 `<script src="/jump.js" defer>`（约 40 字节 × 2）。**不是** React 客户端组件，不新增 chunk；不进 First Load JS，也不进 HTML 体积。`document` 上一个点击监听器，`window` 上一个 `popstate` 监听器（`popstate` 只在 `window` 上派发）：`figure[data-c]` → 找 `th[data-s="…"]`，高亮它的 `<tr>`；`td.jr` → 从同一行的 `th[data-s]` 读代码，找 `figure[data-c="…"]`；用 `CSS.escape` 拼选择器。之后依次 `pushState` → 两级滚动 → 高亮类 → 移焦点。不读写 URL，不发请求，不持久化任何东西（只在内存里记一次键盘出发点，§4.2「往返」）。`web/middleware.ts` 的 matcher 把 `jump.js` 加进排除，免得每次加载都走一次鉴权中间件（文件不含任何数据） |
 | 规则与文案 | `web/lib/jump.ts`（纯函数，不含 JSX，现有的 `node --test lib/*.test.ts` 能直接跑）：<br>• `jumpEnabled(distMode)`：只在 `"ok"` 时为真，卡片、行表头、格子三处都经过它<br>• `toRowLabel(sym)` / `toCardLabel(sym)`：按钮的 `aria-label`，两个组件共用，免得写两份漂走 |
-| 卡片 | `web/components/Distribution.tsx` 的 `Card`：`<figure data-c={symbol}>` 加 `relative`，最后一个子元素是按钮。阵列说明加一句 `<p className="jump-hint">`。文件头「零新增客户端 JS」的注释改成指向本文 |
-| 表格 | `web/components/PoolTable.tsx`：`jumpEnabled(dist.mode)` 为真时，每一行的行表头加 `data-s`（`tabIndex` 由脚本设）；有「10日区间」格的行，这一格加 `jr relative`，最后一个子元素是按钮 |
+| 卡片 | `web/components/Distribution.tsx` 的 `Card`：`<figure data-c={symbol}>`，最后一个子元素是按钮。阵列说明加一句 `<p className="jump-hint">`。文件头「零新增客户端 JS」的注释改成指向本文 |
+| 表格 | `web/components/PoolTable.tsx`：`jumpEnabled(dist.mode)` 为真时，每一行的行表头加 `data-s`（`tabIndex` 由脚本设）；有「10日区间」格的行，这一格加类 `jr`（`position: relative` 在 CSS 里），最后一个子元素是按钮 |
 | 样式 | `web/app/globals.css`，全部写在 `@layer components` 之外：`.jump`（铺满、透明、`pointer-events:none`、默认隐藏）、`.jump-hint`（默认隐藏）、`@media (scripting: enabled)` 里的显示规则、光标与悬停、焦点样式、`.jump-hit` 的两组 `@keyframes`（普通格 / 冻结格）与只在减少动效时生效的静态规则。不设 `z-index`，不写 `box-shadow` 与 `background-image` |
-| 文档 | `add-return-distribution.md`：<br>• §7「客户端 JS：0 字节新增」改为写明本例外：**一个静态脚本文件，可读的未压缩源码上限 3 KB，不引入框架代码，不新增 chunk**，First Load JS 必须保持 103 kB<br>• §7 表格「动效：无」改为「定位反馈一处，见 M23」<br>• §5.1「零交互」与 §7 第 82 行那句补上指向本文的链接<br>• 体积表加一行 M23 实测<br>`create-project.md` §10.2 不改，本设计不碰片段 |
+| 文档 | `add-return-distribution.md`：<br>• §7「客户端 JS：0 字节新增」改为写明本例外：**一个静态脚本文件，可读的未压缩源码上限 3 KB，不引入框架代码，不新增 chunk**，First Load JS 必须保持不变<br>• §7 表格「动效：无」改为「定位反馈一处，见 M23」<br>• §5.1「零交互」与 §7 第 82 行那句补上指向本文的链接<br>• 体积表加一行 M23 实测<br>`create-project.md` §10.2 不改，本设计不碰片段 |
 
 ### 测试
 
@@ -191,7 +191,7 @@
 - `jumpEnabled`：只有 `"ok"` 为真；`toRowLabel` / `toCardLabel` 的文案。
 - **组件输出不做单元测试**：组件是 `.tsx`，带 `@/` 别名，现有的测试运行方式跑不了；为此引入转译器不值得。组件只做一件事 —— 按 `jumpEnabled` 输出属性 —— 由下面的实测核对 DOM。
 
-实测（写进 `reviews/M23.md`）：本地 `next start` + 生产库只读数据，Playwright 驱动 Chrome，1280×900 与 390×844。
+实测（结果写在本文 §7）：本地 `next start` + 生产库只读数据，Playwright 驱动 Chrome，1280×900 与 390×844。
 - DOM 计数：17 个 `figure[data-c]`、17 个 `th[data-s]`、`td.jr` 的个数等于有数据的行数；每个 `.jump` 都是所在 `<figure>` / `<td>` 的最后一个子元素；`/states` 页上三者都是 0。
 - 首行、中间、末行三只各点一次：表头与目标行同时可见，URL 不变，「后退」回到出发处。反向从表格跳小图，同样三只。
 - 键盘：Tab 到卡片按钮，焦点框可见；按 Enter 定位，焦点落在行表头，焦点框可见；按 Alt+← 后焦点回到出发的卡片按钮。
@@ -227,3 +227,24 @@
   - 只在 Chrome 实测（§3），也没有用读屏软件实际听过（本机没有装 NVDA）；焦点落点与可读名称只按 DOM 与无障碍树核对。
   - 「后退」不还原表格框内的滚动位置（§4.2 落点第 6 条）。
   - 部署切换的瞬间，旧 HTML 可能拿到新的 `jump.js`（静态文件不带版本号）。属性约定（`data-c` / `data-s` / `.jr` / `.jump`）只要不改名就兼容；以后要改名时，把文件名也一起改掉。
+
+## 7. 实测（2026-12-11，本地 `next start` + 生产库只读数据，Playwright 驱动本机 Chrome）
+
+同一路径下三次构建（对照 `enabled: false` / main / 本分支），同一份数据：
+
+| 项 | 结果 |
+|---|---|
+| First Load JS | 不变（同路径构建 main 与本分支都是 102 kB；主仓库路径下构建是 103 kB，差别来自构建路径，不来自本改动） |
+| 首页 HTML | 对照 224,374 B，main 465,253 B，本分支 472,478 B：**入口 +7,225 B，分布增量合计 248,104 B**（≤ 250,000）。第一版 +9,503 B 越线 382 B，按 §5 的退路收回（见 `add-return-distribution.md` §7） |
+| `/jump.js` | 200，`application/javascript`，2,968 B（之后改了表头底边的算法，3,015 B） |
+| 鉴权中间件 | 带一个测试密码启动（`SITE_PASSWORD`）、不带 cookie：`/jump.js` 200；`/`、`/states` 以及形似的 `/jumpXjs` 都 307 到 `/login`（matcher 里写的是 `jump\\.js`） |
+| DOM | 17 个 `figure[data-c]`、17 个 `th[data-s]`、17 个 `td.jr`（今天没有「数据缺失」行）、34 个 `.jump` 且全是所在元素的最后一个子元素、1 个脚本；说明句是说明区最后一个 `<p>`。`/states`：五项全是 0 |
+| 小图 → 行（首 / 中 / 末：AAPL、META、TSM） | 1280×900 与 390×844 都是：URL 仍是 `/`，框顶落在视口 y=8，表头可见，目标行完整可见，焦点在行表头，行有 `jump-hit`；「后退」精确回到出发处（990 / 1432、2056、2517）。点击点命中的是扇面 `svg`，不是按钮（悬停提示不受影响） |
+| 框已滚过、行藏在表头底下 | 390×844：框滚到底（236），点 AVGO → 框滚到 204，行顶 = 表头底 83 + 8 = 91。1280×900：行本来就完整可见 → 框不动 |
+| 行 → 小图（同三只） | 卡片在视口内（居中，末行受文档底部所限）、焦点在 `<figure>`、有 `jump-hit`，URL 不变，「后退」精确还原 |
+| 键盘 | Tab 到卡片按钮：`:focus-visible`，2px 实线外框。Enter：焦点到行表头，`:focus-visible`，内描边 2px（offset −2px）；高亮期间与之后 `box-shadow`（两条分隔线）都不变。「后退」：焦点回到出发的卡片按钮 |
+| 冻结格（横向滚过之后定位） | 高亮中途：行表头底色是不透明的 `color-mix`，分隔线不变，仍压在其他格子之上；结束后回到 `rgb(11, 13, 16)` |
+| 减少动效 | 2.5s 后：行表头静态的不透明混色，普通格 `rgba(255,255,255,0.08)`，`animation-name: none` |
+| 禁用 JS | 入口 `display:none`、说明句 `display:none`、卡片 `cursor:auto`、`position:static`；与 main **整页截图逐字节相同**（1280 与 390 两个视口） |
+| 控制台 | 只有一条 `favicon.ico` 的 404（main 同样有，与本改动无关）；hydration 之后点击，开发构建下也没有告警 |
+| hydration 之前点击（开发构建，拦住 Next 的 chunk 再点） | 定位照常完成；React 开发构建报一条「some attributes … didn't match … This won't be patched up」（`tabindex` 与 `class`），不重渲染、不影响功能；生产构建不比对属性。接受，记在这里 |

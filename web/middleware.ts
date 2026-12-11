@@ -58,5 +58,6 @@ export async function middleware(req: NextRequest) {
 
 export const config = {
   // 排除 /login（否则无限跳转）、静态资源、以及 **/api/***（见文件头）。
-  matcher: ["/((?!login|api|_next/static|_next/image|favicon.ico|robots.txt).*)"],
+  // `jump.js`（M23）：静态脚本，不含任何数据，免得每次加载都走一次鉴权（docs/add-card-row-link.md §5）。
+  matcher: ["/((?!login|api|_next/static|_next/image|favicon.ico|robots.txt|jump\\.js).*)"],
 };

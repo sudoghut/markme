@@ -14,6 +14,7 @@ import { nextEvent } from "@/lib/nextEvent";
 import { poolColumns, type ExtraColumn, type PoolColumn } from "@/lib/columns";
 import type { Quantiles } from "@/lib/distribution";
 import { DistRangeCell } from "./Distribution";
+import { jumpEnabled, toCardLabel } from "@/lib/jump";
 import { defaultDir, nextSort, sortHref, type SortState } from "@/lib/sort";
 import { EM_DASH, fmt, isMissing } from "@/lib/format";
 import type { MetricRow, PriceRow, StrengthRow, SymbolRow } from "@/lib/supabase";
@@ -203,6 +204,8 @@ export function PoolTable({
 }) {
   // 列定义只有一份（`lib/columns.ts`）：表头、排序白名单、缺失行的 colSpan 都读它。
   const columns = poolColumns(extraColumns, dist ? { subline: dist.subline, titleExtra: dist.titleExtra } : null);
+  // 小图 ↔ 行定位（docs/add-card-row-link.md §4.1）：只在分布 ok（下方有小图）时输出入口与目标。
+  const jump = jumpEnabled(dist?.mode);
   return (
     // **纵向也必须是滚动容器**，不只是横向。
     // sticky 钉的是「最近的滚动容器」—— 初版这里只有 `overflow-x-auto`，
@@ -249,7 +252,7 @@ export function PoolTable({
                 // 同一个值要在行、冻结列、缺失文案三处出现，写成三份就会漂。
                 className={`border-b border-ink-800/60 ${top3 ? "top3" : ""}`}
               >
-                <th scope="row" className="frozen-col px-3 py-2 text-left font-normal">
+                <th scope="row" className="frozen-col px-3 py-2 text-left font-normal" data-s={jump ? r.symbol : undefined}>
                   <span className="flex items-center gap-2">
                     {/* 轻量强调标记 —— 不是另起一块（§10.2） */}
                     {top3 ? (
@@ -315,7 +318,7 @@ export function PoolTable({
                       <Alpha value={metricValue(m, "alpha_annual")} t={metricValue(m, "alpha_t_stat")} />
                     </Cell>
                     {dist ? (
-                      <td className="px-3 py-2 text-center">
+                      <td className={jump ? "jr px-3 py-2 text-center" : "px-3 py-2 text-center"}>
                         {r.dist ? (
                           <DistRangeCell q={r.dist} L={dist.mode === "ok" ? dist.L : null} />
                         ) : r.distCell && dist.mode === "ok" ? (
@@ -323,6 +326,8 @@ export function PoolTable({
                         ) : (
                           <DistRangeCell q={null} L={null} />
                         )}
+                        {/* 键盘入口：最后一个子元素，铺满、不接鼠标（§4.3）；鼠标点击由脚本在 td.jr 上委托 */}
+                        {jump ? <button className="jump" aria-label={toCardLabel(r.symbol)} /> : null}
                       </td>
                     ) : null}
                     <td className="px-3 py-2 text-center">
