@@ -4,7 +4,7 @@
 > 加一个**准时的外部触发**：Vercel Schedules 按美东时间调用站点上的 `/api/dispatch/<workflow>`，
 > 这个 Route Handler 再调 GitHub 的 `workflow_dispatch`。**GitHub 原有的 cron 一条不删**，降级为兜底。
 >
-> 撰写日期：2026-12-11。状态：**已确认方向（用户 2026-12-11：「就用 schedule」），实现中**
+> 撰写日期：2026-12-11。状态：**已实现**（用户 2026-12-11：「就用 schedule」）；**上线需要 §6 的两步人工配置**
 > （分支 `m22-vercel-schedules-trigger`）。闸门记录：[`reviews/M22.md`](./reviews/M22.md)。
 
 ## 1. 起因（2026-12-10 实测）

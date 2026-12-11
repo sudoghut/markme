@@ -70,7 +70,7 @@ uv run python -m pipeline.check_invariants   # 线上数据库的 22 条不变�
 | [provisional-close.md](docs/provisional-close.md) | 收盘后先出临时结果、次日定稿（M13）；当天半根日线改走分钟线（M14，§7.3）；闸门记录 [M13](docs/reviews/M13.md)、[M14](docs/reviews/M14.md) | 已确认，实现中 | 2026-10-14 |
 | [add-rate-policy.md](docs/add-rate-policy.md) | 利率政策：目标区间、最近一次加息/降息、下次 FOMC、美债收益率（M16；独立管道，不碰 `run_daily`；闸门记录 [M16](docs/reviews/M16.md)） | 已确认，实现中 | 2026-11-23 |
 | [add-return-distribution.md](docs/add-return-distribution.md) | 收益分布：全池表格加「10日区间」列 + 17 格小图阵列（未来 1–30 个交易日），研究结论以快照进入、只化成小图上的色带与线型；收盘锚定模型、自抓 1,400 根、独立性与证据快照的边界（M17 设计；闸门记录 [M17](docs/reviews/M17.md)） | 已上线（M18 管道、M19 前端；迁移 0005 已执行） | 2026-12-09 |
-| [add-vercel-schedule-trigger.md](docs/add-vercel-schedule-trigger.md) | GitHub cron 迟到 5–10 小时，改由 Vercel Schedules 按美东时间调 `workflow_dispatch` 准时触发 daily / distribution；cron 保留作兜底（M22；闸门记录 [M22](docs/reviews/M22.md)） | 已确认方向，实现中 | 2026-12-11 |
+| [add-vercel-schedule-trigger.md](docs/add-vercel-schedule-trigger.md) | GitHub cron 迟到 5–10 小时，改由 Vercel Schedules 按美东时间调 `workflow_dispatch` 准时触发 daily / distribution；cron 保留作兜底（M22；闸门记录 [M22](docs/reviews/M22.md)） | 已实现；上线需在 Vercel 配两条 env（§6） | 2026-12-11 |
 
 ## 为什么站点有一道密码
 
