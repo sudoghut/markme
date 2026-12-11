@@ -317,3 +317,5 @@ Review 闸门产出的 nice-to-have：**不阻塞当前里程碑，但也不该�
 - **`history_start` 只能往前调**（M24 闸门 A 第 2 轮）。`change_kind` 由管道在每次抓取的窗口上重算，窗口首行一律为空；
   而库里不删旧行。若把 `config/macro.yaml` 的 `history_start` 往后调到某次变动的生效日，那一行的 `change_kind` 会被改写为空，
   「上次变动」会丢掉它，「上次 FOMC」会把那场会读成「维持不变」。候选：在配置注释里写明，或在管道里拒绝比库内最早一行更晚的 `history_start`。
+- （pre-existing，M24 闸门 A 复核时顺带发现）美联储日程页若出现单日的 `(unscheduled)` 行，`parse_fomc` 的 `_DAYS_RE` 只认 `d-d`，
+  会整页拒收，日程停在旧版直到被标陈旧（14 天）。符合「宁可拒收」，但紧急会议真发生时日程会停摆两周；留待观察。
