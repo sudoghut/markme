@@ -12,6 +12,9 @@ name: distribution
 #
 # **仓库变量 DISTRIBUTION_ENABLED 守着整条 workflow**：迁移 0005 执行之前不跑，
 # 所以代码可以先于迁移合并（§9 上线步骤）。
+# **M22 起，准时的触发来自 Vercel Schedules**（docs/add-vercel-schedule-trigger.md）：
+# 22:35 / 23:15 / 09:35 ET（+0–15 分钟），都在 daily 对应那一槽之后、且晚间的在 22:30 之后。
+# 下面的 cron 保留作兜底。
 on:
   schedule:
     - cron: "30 21 * * 1-5"

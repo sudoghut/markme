@@ -1191,13 +1191,15 @@ Supabase 项目被暂停 —— 产出的正是沉默，在这个设计里**与�
 
 前提：**仓库是 public 的**，所以「什么能进代码、什么只能进 Secret」必须分清。
 
-### 8.1 三类凭证，三个去处
+### 8.1 凭证与去处（三类数据库 / 部署凭证；M22 起另有两条触发用的）
 
 | 凭证 | 放在哪 | 能否公开 | 用途 |
 |---|---|---|---|
 | `SUPABASE_URL`（项目 URL） | GitHub **Variables**（非 Secret）+ Vercel env | 公开（它就是个域名） | 两端都要连 |
 | **`MARKME_DB_URL`**（`pipeline_writer` 角色的连接串） | **只放 GitHub Secrets**，且只挂在写库那一步 | **绝对不可公开** | Actions 写库 |
 | `SUPABASE_ANON_KEY`（或新版 `sb_publishable_...`） | Vercel env | **可以公开**（设计如此） | 读库，权限由 RLS 限死 |
+| `GITHUB_DISPATCH_TOKEN`（fine-grained PAT，只授权本仓库，**Actions: Read and write**） | **只放 Vercel env（Production）**，标 Sensitive | **绝对不可公开** | M22：Vercel Schedules 准时触发 `workflow_dispatch`（[`add-vercel-schedule-trigger.md`](add-vercel-schedule-trigger.md) §3.5）。**它让 Vercel 第一次持有一张 GitHub 凭证**，泄露面见该节 |
+| `CRON_SECRET` | Vercel env（Production），标 Sensitive | 不可公开 | M22：证明 `/api/dispatch/*` 的请求来自自己的 schedule |
 
 > `SUPABASE_URL` 不要当 Secret 存 —— 同一行已经说明它是公开的，
 > 而 Secret 会在日志里被打码，白白增加排障难度，换不来任何安全收益。用 Variables。
@@ -1302,7 +1304,9 @@ Supabase 项目被暂停 —— 产出的正是沉默，在这个设计里**与�
      —— 它在**推送时拦截**，比 CI 里事后报告的 gitleaks 强一个层级
 3. **Vercel**：用 GitHub 账号登录 → Import 这个仓库 → Root Directory 设为 `web/` →
    Environment Variables 填 `SUPABASE_URL`、`SUPABASE_ANON_KEY`。
-   Vercel 与 GitHub 是 **OAuth 关联，不需要任何 API key**。
+   Vercel 与 GitHub 是 **OAuth 关联，部署不需要任何 API key**。
+   （M22 起 Vercel 另持有一张**用于触发 workflow** 的 GitHub 凭证 `GITHUB_DISPATCH_TOKEN`，
+   与部署无关，见 §8.1 与 [`add-vercel-schedule-trigger.md`](add-vercel-schedule-trigger.md) §6。）
    （若采纳 §10.1 的按需 revalidate，再加一条 `REVALIDATE_TOKEN`，两边同值。）
 4. 若 production 启用 Vercel Deployment Protection，在 Vercel 创建一个仅供 CI 使用的
    Protection Bypass for Automation secret，并作为 GitHub Secret
@@ -1365,11 +1369,39 @@ fork PR 置 0：无条件置 1 会让每一个外部贡献者的第一个 PR 都
 
 ### 8.5 轮换与事故处置（初稿完全缺失）
 
-- 凭证分两类，**必须能独立吊销**：读（anon/publishable）与写（`pipeline_writer`）。
+- 数据库凭证分两类，**必须能独立吊销**：读（anon/publishable）与写（`pipeline_writer`）。
+  M22 起另有一张与数据库无关的**触发凭证**（`GITHUB_DISPATCH_TOKEN`），同样独立吊销，见下。
 - 写凭证疑似泄露：改 `pipeline_writer` 密码 → 更新 GitHub Secret → 手动 dispatch 一次
   验证 → 检查 `runs` 表有无异常写入。**前端不受影响**（它不用这个凭证）。
   这正是不用 `service_role` 的直接收益。
 - 读凭证轮换：换 anon key → 更新 Vercel env → 重新部署。
+- **触发凭证（`GITHUB_DISPATCH_TOKEN`，M22）疑似泄露。** 这张 token 读不到任何 secret，它的危害是两类：
+  **停掉东西**（能禁用仓库里**任何** workflow —— keepalive、heartbeat 停了都是静默的）与
+  **用旧代码配现在的写库凭证写库**（重跑 30 天内的旧 run、在所有者推过的旧分支 / tag 上 dispatch、带 `force` / `date` 等 inputs），
+  写出的 `ok` 会让当天后续的跑全部 `skipped_already_done`、错数原样留着；它还能删 run 与日志，所以
+  **「run 历史里看不出异常」不是没被用过的证据**（distribution 也不写 `private.runs`）。处置一律**无条件**：
+  1. GitHub 上吊销该 PAT。**暴露起点**取该 PAT 的创建时刻（不知道更准的就用它），写成带时区偏移的时刻（如 `2026-12-11T09:00:00-05:00`）——
+     SQL Editor 按 UTC 解释不带偏移的字面量。
+  2. `gh workflow list --all`：**所有** workflow 里凡是 `disabled_manually` 的（你自己有意停掉的除外），逐个重新启用。
+     再看 `gh run list --status in_progress` / `--status queued`：攻击者发起、还没跑完的 run 等它们结束（或取消）再往下走 ——
+     吊销 PAT 不会取消已在跑的 run，改密码也不会断开已有的连接。
+  3. 按「写凭证疑似泄露」一条轮换 `pipeline_writer`。
+  **第 4、5 步的手动 dispatch 一次只发一个，`gh run watch` 等它跑完再发下一个，并逐个看结果。** 两个 workflow 都按并发组排队，
+  同组只留一个等待中的跑 —— 连着发，中间的会被标 `cancelled`（M22 起这在日常是无害的，在这里就是漏修）。
+  4. **价格与指标**：在 `main` 上以 `force=true` 手动跑一次 daily，**放在当天 `final_settle_minutes` 之后（全日市 21:30 ET 后）
+     或非交易日** —— 整窗（`lookback_bars`）按值 upsert、指标与强弱整窗重算；在临时时段内跑，当天那一行会被标临时，
+     而 `keep_final_prices` 会保住攻击者写的「定稿」行。再在 `main` 上手动跑一次 macro（整窗重写）。
+     确认 daily 那一跑真的执行了、结论是 `ok`（不是 `cancelled`，也不是 `skipped_*`）。
+  5. **分布**：按日期重跑**不会**覆盖已是终态、`spec_hash` 相同的行（`run_distribution` 的终态幂等，`spec_hash` 是配置里的常量），所以以 owner 身份（SQL Editor）：
+     先 `select distinct date from distribution_daily where computed_at >= '<暴露起点>'` **记下受影响的日期**
+     （按写入时刻删、按 D 补，两者不是同一个日期），再 `delete` 同一条件的行，然后对记下的日期里近 30 天内的全员定稿日逐个按 `date` 手动跑 distribution。
+     **更早的日子 `date` 路径算不了**，让它们保持删除（页面只展示最新的 D，删掉的旧日子不会以错数出现）。
+     补完核对：`select date, count(*) from distribution_daily where date in (<记下的日期>) group by 1`，
+     近 30 天内的每个日期都应回到「启用标的数 × 30」行 —— 不变式只看最新的 D，漏补的旧日子不会让任何东西变红。
+  6. 跑 `pipeline.check_invariants` 与 `--file distribution`：它们主要查结构（分布那份只对账收盘价），**不证明数值正确**；正确性来自第 4、5 步的重写。
+  7. 新建 PAT、更新 Vercel env、重新部署。
+
+  它独立于读写两类数据库凭证，可以单独吊销；**吊销 PAT 本身**不丢数据，只是退回只有 GitHub cron 的状态。
 - 每次轮换后跑一遍 §8.4 的越权测试。
 
 ### 8.6 Supabase free tier 的两个坑
