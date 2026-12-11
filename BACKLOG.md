@@ -280,3 +280,21 @@ Review 闸门产出的 nice-to-have：**不阻塞当前里程碑，但也不该�
 
 - 1152 宽视口下，单元格用微软雅黑（中文 Windows 上 `system-ui` 即微软雅黑 UI）渲染时全池表格有 1px 横向溢出（`scrollWidth` 1074 / `clientWidth` 1073）；其余字体与 1280 宽无。候选：`.dist-nums` 列间距或 `.dense` 内边距略收。
 - 小图纵轴是全池共用的 `±M`，用真实数据时 MU 30 日 95% 上沿把它撑到 ±100%，QQQ、MSFT、COST 的扇面被压成贴着 0 线的一条（2026-12-09 线上数据实测）。候选：按所选区间层（例如只看 50% / 80%）重算量程的开关（待用户决定，M21）。
+
+## M22 留下的（Vercel Schedules 准时触发，`docs/add-vercel-schedule-trigger.md`）
+
+- **把 `MARKME_DB_URL`（与 `REVALIDATE_TOKEN`）移进只允许 `main` 部署的 GitHub Environment**，daily / distribution 用 `environment:` 取。
+  这样「只有 `main` 拿写库凭证」成为服务端保证：`GITHUB_DISPATCH_TOKEN` 泄露时，在别的分支上 dispatch 拿不到写库凭证（§3.5）。
+  在 workflow YAML 里判 `github.ref` 不够 —— 分支能改自己的 YAML。
+- **触发链路的监控**：PAT 过期或 Vercel 侧出问题时 dispatch 全部 502，系统静默退回「只有迟到的 GitHub cron」。
+  候选：keepalive 查最近一个交易日晚间有没有 `event == workflow_dispatch` 的 daily 跑；PAT 到期前的提醒。
+- **`CRON_SECRET` 泄露时的限速**：每次 dispatch 在定稿前都会重抓 Yahoo（并发组把速率压在约 1–2 分钟一跑）。
+  候选：route 只在 §3.3 各槽之后约 20 分钟内放行，其余时间 429；时刻表与测试共用一份。
+- （pre-existing，M22 闸门 A 第 6 轮顺带发现）`heartbeat.yml` 把 `public` + `private` 的 `pg_dump` 作为 artifact 保留 90 天；
+  public repo 的 artifact 任何登录 GitHub 的人都能下载。`public` 本来就对 anon 可读，`private` 只有 `runs` / `fetch_state` / `macro_fetch_state`（运行记录；`heartbeat.yml` 第 99 行的注释「private 两张」已过时），
+  敏感度低；若以后 `private` 里放进更敏感的东西，备份要加密或改存处。
+- `create-project.md` §8.5 触发凭证泄露处置的措辞（M22 闸门 A 第 7 轮 minor，都不改变处置结论）：
+  第 2 步还应列 `--status pending` / `waiting`（被并发组挡住的跑），并在在跑的结束后再列一次；
+  第 4 步「结论是 `ok`」混了两层 —— `cancelled` 是 GitHub 的 run 结论，`ok` / `skipped_*` / `partial` 是管道状态（看日志或 `private.runs`，跳过的跑在 GitHub 上照样是 success）；
+  第 5 步「不变式只看最新的 D」不准（单调、有限、30 行三条扫全表，只有收盘对账与可重试状态看最新 D），结论不变；
+  行数核对「启用标的数 × 30」在窗口内增删过标的时，旧日期的期望值不同。
