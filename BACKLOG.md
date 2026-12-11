@@ -308,3 +308,12 @@ Review 闸门产出的 nice-to-have：**不阻塞当前里程碑，但也不该�
 - **非 Chrome 浏览器与读屏软件实测**：本机没有 Firefox / WebKit 的 Playwright 浏览器，也没有 NVDA。
 - **脚本加载失败时的死控件**：入口由 `@media (scripting: enabled)` 决定，不由脚本初始化成功决定（规格 §4.4，已接受）。
 - 「数据缺失」行闪烁时，钉住的那句文案自带不透明底色，会在闪的格子里留下一块深色（装饰层面）。
+
+## M24 留下的（上次 FOMC 的结果，`docs/add-fomc-outcome.md`）
+
+- **会后空档可以缩短但消不掉。** `macro.yml` 仍靠 GitHub cron（实测迟到数小时），可以像 M22 那样改由 Vercel Schedules 准时触发，
+  或在每场例会后加跑；纽约联储在 E+2 09:00 ET 才发布 E+1 那一行，所以最好也只能把空档压到约一天半。
+  用户 2026-12-11 决定先观察现有 workflow 自己追上 12-10 那次加息的过程，再决定做不做。
+- **`history_start` 只能往前调**（M24 闸门 A 第 2 轮）。`change_kind` 由管道在每次抓取的窗口上重算，窗口首行一律为空；
+  而库里不删旧行。若把 `config/macro.yaml` 的 `history_start` 往后调到某次变动的生效日，那一行的 `change_kind` 会被改写为空，
+  「上次变动」会丢掉它，「上次 FOMC」会把那场会读成「维持不变」。候选：在配置注释里写明，或在管道里拒绝比库内最早一行更晚的 `history_start`。

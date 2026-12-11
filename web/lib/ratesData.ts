@@ -1,22 +1,26 @@
 /**
- * 读利率窄条要用的三张表（五个读），折成一个 `RatesStatus`（docs/add-rate-policy.md §4.5）。
+ * 读利率窄条要用的三张表（六个读），折成一个 `RatesStatus`（docs/add-rate-policy.md §4.5）。
  *
  * **这个函数永远不抛、永远不 `failClosed`** —— 与首页其余读取刻意相反。
  * 窄条是装饰性的：表缺失（迁移还没跑）、读失败、表为空，都只能让**窄条自己**变成
  * 「暂不可用」或隐藏，页面其余部分照常。`rest()` 本身不抛，它把失败折叠成 `{ ok: false }`，
  * 这里再把它折叠成一个状态。
  *
- * 五个读（都带 `revalidate`，命中的是 Data Cache，出站流量仍然接近零，§10.1）：
+ * 六个读（都带 `revalidate`，命中的是 Data Cache，出站流量仍然接近零，§10.1；**全部并行**，互不依赖）：
  *
  * 1. 最新一行目标区间；
  * 2. 最近一次 `change_kind` 非空的行（上次加息 / 降息）；
  * 3. 库里**最早**的一行目标区间日期（「自 X 起无变动」的 X）；
  * 4. 国债收益率最近若干行（日期降序，每个期限至少够取两个点）；
- * 5. `end_date > 今天` 的最早一场 FOMC 会议。
+ * 5. 库里**最晚的 40 场** FOMC 会议（`end_date` 降序：表只增不减，截掉的必须是最旧的那头）。
+ *    「下次」与「上次」由 `rates.ts` 的 `splitMeetings` 分出（docs/add-fomc-outcome.md §3.1）；
+ * 6. 目标区间最近 80 行的 `date` / `change_kind` / `change_bp`：找「上次 FOMC」的会后第一行。
+ *    80 行约 16 周，两场例会最长相隔约 45 个营业日。
  */
 import { macro } from "./config";
 import {
   buildModel,
+  isEmptyStrip,
   type ChangeRow,
   type MeetingRow,
   type RatePolicyRow,
@@ -43,7 +47,7 @@ export async function loadRates(revalidate: number, today: string): Promise<Rate
 
 async function load(revalidate: number, today: string): Promise<RatesStatus> {
   const tenors = macro.treasury_tenors;
-  const [latest, change, earliest, yields, meeting] = await Promise.all([
+  const [latest, change, earliest, yields, meetings, recent] = await Promise.all([
     rest<RatePolicyRow>(
       "rate_policy_daily?select=date,target_lower,target_upper,effr,change_kind,change_bp&order=date.desc&limit=1",
       revalidate,
@@ -60,22 +64,26 @@ async function load(revalidate: number, today: string): Promise<RatesStatus> {
       revalidate,
     ),
     rest<MeetingRow>(
-      `fomc_meetings?select=start_date,end_date,fetched_at&end_date=gt.${today}&order=end_date.asc&limit=1`,
+      "fomc_meetings?select=start_date,end_date,fetched_at&order=end_date.desc&limit=40",
+      revalidate,
+    ),
+    rest<ChangeRow>(
+      "rate_policy_daily?select=date,change_kind,change_bp&order=date.desc&limit=80",
       revalidate,
     ),
   ]);
 
-  for (const r of [latest, change, earliest, yields, meeting]) {
+  for (const r of [latest, change, earliest, yields, meetings, recent]) {
     if (!r.ok) return { kind: "unavailable", reason: r.reason };
   }
   // 上面的循环收窄不了异构元组，逐个再判一次（与 `app/page.tsx` 的写法同一个理由）。
-  if (!latest.ok || !change.ok || !earliest.ok || !yields.ok || !meeting.ok) {
+  if (!latest.ok || !change.ok || !earliest.ok || !yields.ok || !meetings.ok || !recent.ok) {
     return { kind: "unavailable", reason: "读取失败" };
   }
 
   const latestRow = latest.rows[0] ?? null;
   // 三张表**全空** = 宏观管道还没回填过：整条不画。只要有一张有数据就画有的那部分。
-  if (latestRow === null && yields.rows.length === 0 && meeting.rows.length === 0) {
+  if (isEmptyStrip(latestRow, yields.rows, meetings.rows, today)) {
     return { kind: "hidden" };
   }
 
@@ -100,7 +108,11 @@ async function load(revalidate: number, today: string): Promise<RatesStatus> {
             },
       earliest: earliest.rows[0]?.date ?? null,
       yields: yields.rows.map((r) => ({ ...r, yield_pct: num(r.yield_pct) })),
-      nextMeeting: meeting.rows[0] ?? null,
+      meetings: meetings.rows,
+      recent: recent.rows.map((r) => ({
+        ...r,
+        change_bp: r.change_bp === null ? null : num(r.change_bp),
+      })),
     },
     tenors,
     macro.stale_after_days,

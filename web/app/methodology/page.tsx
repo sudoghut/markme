@@ -78,7 +78,7 @@ export default function Methodology() {
       <h2 id="rates" className="mt-8 scroll-mt-4 text-base font-medium text-zinc-200">利率与政策</h2>
       <p className="mt-2 text-zinc-400">
         首页顶部那一条只展示<strong className="text-zinc-300">已发生的事实</strong>：联邦基金目标区间、
-        最近一次加息或降息、下一次 FOMC 会议、{macro.treasury_tenors.map((t) => t.label).join(" / ")} 美债收益率。
+        上一次 FOMC 会议的结果、最近一次加息或降息、下一次 FOMC 会议、{macro.treasury_tenors.map((t) => t.label).join(" / ")} 美债收益率。
         <strong className="text-zinc-300">不含市场对下次加息 / 降息的预期概率</strong> ——
         那一类数字没有免费、权威、有 API 的来源，自己用期货反推时口径一错读数就是错的。
       </p>
@@ -87,7 +87,19 @@ export default function Methodology() {
           <strong className="text-zinc-300">目标区间与 EFFR</strong> 来自纽约联储的 Markets Data API，
           同一次请求同时给出两者。<strong className="text-zinc-300">日期是生效日，不是会议日</strong>：
           FOMC 在会议第二天宣布决议，新区间从<strong className="text-zinc-300">次日</strong>起生效，
-          所以决议当天傍晚窄条仍显示旧区间。
+          所以决议当天傍晚窄条仍显示旧区间 —— 旁边的「上次 FOMC」会写明「今日公布决议」，
+          之后到新区间入库前写「决议已公布 · 区间待更新」（纽约联储在生效日的下一个营业日上午才发布那一天的数据，
+          所以这段空档通常有一天半到两天）。这一项只有日期粒度，不区分决议公布前后的钟点。
+        </li>
+        <li>
+          <strong className="text-zinc-300">上次 FOMC 的结果</strong>是推出来的，但推的依据只有已发布的数据：
+          取会议结束之后<strong className="text-zinc-300">第一个有数据的日子</strong>，看那天的目标区间相对前一天有没有变。
+          变了就是那次加息 / 降息；没变就是<strong className="text-zinc-300">维持不变</strong> ——
+          美联储维持利率时，数据里不会单独记一笔，「维持」只能这样读出来。
+          对 2021–2026 年的 48 场例会回测，这个规则全部成立（含会后第一天是假日的情形）。
+          例会之外的紧急调整不归到任何一场会议，只出现在「上次变动」里。
+          这一项依赖会议日程，所以日程陈旧时它也标「数据已陈旧」；看不到会议前后的数据时，这一项不显示。
+          「美联储新闻稿」链接去的是美联储官网（federalreserve.gov），在新标签页打开。
         </li>
         <li>
           <strong className="text-zinc-300">加息 / 降息</strong>由目标区间相对前一天的变化推出：

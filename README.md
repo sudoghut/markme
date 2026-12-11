@@ -72,6 +72,7 @@ uv run python -m pipeline.check_invariants   # 线上数据库的 22 条不变�
 | [add-return-distribution.md](docs/add-return-distribution.md) | 收益分布：全池表格加「10日区间」列 + 17 格小图阵列（未来 1–30 个交易日），研究结论以快照进入、只化成小图上的色带与线型；收盘锚定模型、自抓 1,400 根、独立性与证据快照的边界（M17 设计；闸门记录 [M17](docs/reviews/M17.md)） | 已上线（M18 管道、M19 前端；迁移 0005 已执行） | 2026-12-09 |
 | [add-vercel-schedule-trigger.md](docs/add-vercel-schedule-trigger.md) | GitHub cron 迟到 5–10 小时，改由 Vercel Schedules 按美东时间调 `workflow_dispatch` 准时触发 daily / distribution；cron 保留作兜底（M22；闸门记录 [M22](docs/reviews/M22.md)） | 已实现；上线需在 Vercel 配两条 env（§6） | 2026-12-11 |
 | [add-card-row-link.md](docs/add-card-row-link.md) | 小图 ↔ 表格行的双向定位：点小图把表格带进视口并定位到该行，「10日区间」格跳回小图；URL 不变（守 §10.2）、「后退」可往返（键盘焦点也还回去）、一个 ≤3 KB 的静态脚本 `public/jump.js`（M23；闸门记录 [M23](docs/reviews/M23.md)） | 已实现 | 2026-12-11 |
+| [add-fomc-outcome.md](docs/add-fomc-outcome.md) | 利率窄条加「上次 FOMC」：最近一次例会是加息 / 降息 / **维持不变**，还是「决议已公布、利率数据待更新」；只用已入库的日程与目标区间推出（取会后第一行的 `change_kind`），不加数据源、不改管道（M24；闸门记录 [M24](docs/reviews/M24.md)） | 已实现 | 2026-12-11 |
 
 ## 为什么站点有一道密码
 

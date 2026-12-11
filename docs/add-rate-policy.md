@@ -58,6 +58,8 @@ FRED 留作后续可选的交叉校验，本期不接。
    失败时没有锚，跳过这道核对，由 `invariants.sql` 的事后断言兜底。
 6. **生效日 ≠ 会议日。** 实测 2026-09-17 目标区间从 3.50–3.75 变成 3.75–4.00，
    会议是 9 月 15–16 日。页面只展示**生效日**（数据里有的），不去猜会议日。
+   （M24 收窄了这一条：生效日照旧只从数据里来；「上次 FOMC」把会后第一行的变动归到那场会议上，
+   规则与 48 场的回测见 [`add-fomc-outcome.md`](./add-fomc-outcome.md) §2。）
 
 ### 2.2 再分发声明
 
@@ -79,6 +81,7 @@ FRED 留作后续可选的交叉校验，本期不接。
 |---|---|---|
 | 目标区间 | `3.75–4.00%` | 最新一行的 `target_lower/upper` |
 | 上次变动 | `加息 25bp · 2026-09-17 生效（67 天前）` | `change_kind` 非空的最近一行 |
+| 上次 FOMC（M24） | `12-08 ~ 12-09 · ▲ 加息 25bp` / `维持不变` / `今日公布决议` / `决议已公布 · 区间待更新` | 日程里 `end_date ≤ 今天` 的最晚一场 + 会后第一行的 `change_kind`，见 [`add-fomc-outcome.md`](./add-fomc-outcome.md) |
 | 下次 FOMC | `12-08 ~ 12-09 · 15 天后`（会议第一天起写「进行中」） | `fomc_meetings` 里 `end_date > 今天` 的最早一条；天数数到**开始日**（落地时发现：初版数到结束日，会议第一天会显示「1 天后」） |
 | 收益率 | `3M 4.32 · 2Y 4.63 · 10Y 4.92`，括号内为较前一交易日变动（bp）；`2s10s +29bp` | `treasury_yields` |
 
@@ -212,7 +215,7 @@ secret 只需要已有的 `MARKME_DB_URL`，挂在 step 级。
 | 写库 | `pipeline/store.py` 增函数；`pipeline/run_macro.py` 入口 |
 | 迁移 | `supabase/migrations/0004_rate_policy.sql` + `0004_rollback.sql` |
 | 不变式 | `supabase/invariants.sql` 增 §4.6 的断言；`pipeline/schema.py` 的解析覆盖新迁移 |
-| 前端 | `web/components/RatesStrip.tsx`（只画）、`web/lib/rates.ts`（全部判断逻辑，纯函数）、`web/lib/ratesData.ts`（读三张表共五个读、软失败）、`web/app/page.tsx` 接入、`web/lib/rates.test.ts`（`npm test`，CI 的 web job 跑） |
+| 前端 | `web/components/RatesStrip.tsx`（只画）、`web/lib/rates.ts`（全部判断逻辑，纯函数）、`web/lib/ratesData.ts`（读三张表共六个读（M24 起；原为五个）、软失败）、`web/app/page.tsx` 接入、`web/lib/rates.test.ts`（`npm test`，CI 的 web job 跑） |
 | 页面文案 | `web/app/methodology/page.tsx` 增「利率与政策」一节（来源、单位、日程暂定、生效日、§2.2 的声明、不含预期概率） |
 | workflow | `.github/workflows/macro.yml` |
 | 文档 | 根 `README.md` 计划清单登记；`docs/reviews/M16.md` |
