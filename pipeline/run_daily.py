@@ -278,7 +278,26 @@ def _refresh_events(
             (session_date,),
         )
         nearest = dict(cur.fetchall())
-        cur.execute("select symbol, last_event_fetch_at::date from private.fetch_state")
+        # 期待财报、却没有未来财报行的标的 → 每天刷新（见 should_refresh 的第三行）。
+        # 判据与 invariants.sql 那条「必须有未来财报行」用同一张 symbols 表的
+        # expects_earnings，于是 ETF 不会被每天白抓。
+        cur.execute(
+            "select s.symbol from symbols s where s.expects_earnings "
+            "and not exists (select 1 from symbol_events e "
+            "where e.symbol = s.symbol and e.event_type = 'earnings' "
+            "and e.event_date >= %s)",
+            (session_date,),
+        )
+        awaiting_earnings = {row[0] for row in cur.fetchall()}
+        # **按美东取日期，不用 `::date`。** 后者按连接时区（Supabase 默认 UTC）取，
+        # 而 21:45 ET 的定稿跑已是 UTC 次日 —— 记下的日期比 session 晚一天，
+        # 「7 天内抓过就跳过」于是把下一次周抓推迟整整一周（MU：12-17 报完记成 12-18，
+        # 12-24 被跳过，要到 12-30）。与 session_date 同一时区比较，才是同一种「天」。
+        # 只覆盖常态（抓取发生在美东当天）：美东午夜之后的补跑仍会记成次日，见 BACKLOG M25。
+        cur.execute(
+            "select symbol, (last_event_fetch_at at time zone 'America/New_York')::date "
+            "from private.fetch_state"
+        )
         last_fetch = dict(cur.fetchall())
 
     ok = True
@@ -291,6 +310,7 @@ def _refresh_events(
             nearest_event=nearest.get(sym),
             refresh_weekday=cfg.app.events_refresh_weekday,
             within_days=cfg.app.events_refresh_within_days,
+            awaiting_next_earnings=sym in awaiting_earnings,
         ):
             continue
         ticker = yf.Ticker(sym)

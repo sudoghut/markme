@@ -98,6 +98,22 @@ class TestRefreshCadence:
         """只有**未来**事件临近才改为每日刷新。"""
         assert not self._call(nearest_event=TODAY - timedelta(days=1), last_fetch_at=TODAY)
 
+    def test_awaiting_next_earnings_forces_a_daily_refresh(self) -> None:
+        """报完财报、库里还没有下一次 → 每天刷新，哪怕本周已经抓过（MU，2026-12）。"""
+        assert self._call(awaiting_next_earnings=True, last_fetch_at=TODAY - timedelta(days=1))
+
+    def test_awaiting_next_earnings_overrides_recent_fetch_and_non_trading_day(self) -> None:
+        """不看「刚报过多少天」：已超出 10 天宽限、keepalive 红着的标的也必须被触发。"""
+        assert self._call(
+            awaiting_next_earnings=True,
+            nearest_event=None,
+            last_fetch_at=TODAY - timedelta(days=1),
+            is_trading_day=False,
+        )
+
+    def test_without_awaiting_the_weekly_cadence_still_holds(self) -> None:
+        assert not self._call(awaiting_next_earnings=False, last_fetch_at=TODAY - timedelta(days=1))
+
 
 class TestThreeEndpoints:
     """§3.5(4)：三个端点，不是两个。"""

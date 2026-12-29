@@ -100,6 +100,7 @@ def should_refresh(
     nearest_event: date | None,
     refresh_weekday: int,
     within_days: int,
+    awaiting_next_earnings: bool = False,
 ) -> bool:
     """这个标的今天要不要抓事件（§3.5(4)）。
 
@@ -109,13 +110,27 @@ def should_refresh(
     常态                          每周一次（固定 ``events_refresh_weekday``；
                                   非交易日则顺延到下一个交易日）
     最近未来事件 ``<= 10 天``     该标的**每天**刷新
+    期待财报、但库里没有未来财报行  该标的**每天**刷新，直到抓到下一次
     ===========================  ==========================================
+
+    第三行是 keepalive 逼出来的（2026-12-28，MU）：12-17 报完财报，Yahoo 几天后
+    就给出了下一次的估计日期，但常态是一周一抓，「本周已抓过」按 7 天算，
+    而 ``last_fetch_at`` 当时按 **UTC** 取日期，跑在 UTC 零点之后就比 session
+    晚一天 —— MU 报完那天记成 12-18，12-24 差 6 天被跳过，下一次要到 12-30。
+    M26 起改为按美东取日期（见 ``run_daily._refresh_events``）。
+    于是报完到下一次抓取可隔将近两周，长过 §3.5(5) 不变式的 10 天宽限。
+    Yahoo 早已有数据、只是我们没去问，keepalive 照样变红：这是假警报。
+    改成每天问之后，10 天宽限才回到它本来的意思：**每天问了 10 天仍然没有**。
+    条件不限「刚报过多少天」：限了的话，已经超出宽限的标的（正是红着的那些）
+    反而不会被触发。
 
     触发条件用调用方查 ``symbol_events`` 得到的 ``nearest_event``，
     **不读 ``metrics_daily``** —— 后者在管道里是**在抓取之后**才算的，
     首次运行时还是空的，那样这个触发器永远不会生效（§3.5(4) 的脚注）。
     """
     if nearest_event is not None and 0 <= (nearest_event - today).days <= within_days:
+        return True
+    if awaiting_next_earnings:
         return True
     if not is_trading_day:
         return False
