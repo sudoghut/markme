@@ -319,3 +319,13 @@ Review 闸门产出的 nice-to-have：**不阻塞当前里程碑，但也不该�
   「上次变动」会丢掉它，「上次 FOMC」会把那场会读成「维持不变」。候选：在配置注释里写明，或在管道里拒绝比库内最早一行更晚的 `history_start`。
 - （pre-existing，M24 闸门 A 复核时顺带发现）美联储日程页若出现单日的 `(unscheduled)` 行，`parse_fomc` 的 `_DAYS_RE` 只认 `d-d`，
   会整页拒收，日程停在旧版直到被标陈旧（14 天）。符合「宁可拒收」，但紧急会议真发生时日程会停摆两周；留待观察。
+
+## M25 留下的（缺下次财报日时每天刷新事件）
+
+- **`private.fetch_state.last_event_fetch_at` 存的是 `now()`，读回时按 UTC 取日期**（`pipeline/store.py` 的 `touch_fetch_state`、
+  `run_daily.py` 的 `last_event_fetch_at::date`）。daily 跑在 UTC 零点之后时，记下的日期比 session 晚一天，
+  于是 `should_refresh` 的「7 天内抓过就跳过」会把每周刷新推迟到再下一周（MU：12-17 报完记成 12-18，12-24 被跳过）。
+  M25 的每日触发已让「缺下次财报日」这一情形不再依赖周节奏；其余情形（分红预告、财报改期）仍受影响。
+  修法候选：存 session_date 而不是 `now()`，或把比较改为 `< 6`。是契约改动，单独做。
+- **新 SQL（`run_daily.py` 里查「期待财报却无未来财报行」的那句）没有测试**，只测了 `should_refresh`。
+  写错 `event_type` 字面量或比较方向不会被抓到；需要一个连库或假 cursor 的测试。
