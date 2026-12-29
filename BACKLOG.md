@@ -322,10 +322,17 @@ Review 闸门产出的 nice-to-have：**不阻塞当前里程碑，但也不该�
 
 ## M25 留下的（缺下次财报日时每天刷新事件）
 
-- **`private.fetch_state.last_event_fetch_at` 存的是 `now()`，读回时按 UTC 取日期**（`pipeline/store.py` 的 `touch_fetch_state`、
-  `run_daily.py` 的 `last_event_fetch_at::date`）。daily 跑在 UTC 零点之后时，记下的日期比 session 晚一天，
+- ~~**`last_event_fetch_at` 按 UTC 取日期，周刷新被推迟一周。**~~ **M26 已还常规情形**（`docs/reviews/M26.md`）。以下是当时的描述：
+  `private.fetch_state.last_event_fetch_at` 存的是 `now()`，读回时 `::date` 按 UTC 取日期（`pipeline/store.py` 的 `touch_fetch_state`、
+  `run_daily.py` 的读取）。daily 跑在 UTC 零点之后时，记下的日期比 session 晚一天，
   于是 `should_refresh` 的「7 天内抓过就跳过」会把每周刷新推迟到再下一周（MU：12-17 报完记成 12-18，12-24 被跳过）。
-  M25 的每日触发已让「缺下次财报日」这一情形不再依赖周节奏；其余情形（分红预告、财报改期）仍受影响。
-  修法候选：存 session_date 而不是 `now()`，或把比较改为 `< 6`。是契约改动，单独做。
-- **新 SQL（`run_daily.py` 里查「期待财报却无未来财报行」的那句）没有测试**，只测了 `should_refresh`。
-  写错 `event_type` 字面量或比较方向不会被抓到；需要一个连库或假 cursor 的测试。
+  修法候选：存 session_date 而不是 `now()`，或把比较改为 `< 6`。
+  M26 改为读取时按美东取日期，覆盖了 21:45 ET 定稿跑这一常态。
+- **（M26 剩下的）抓取若发生在美东午夜之后，记下的日期仍是 session + 1。** 事件由该 session 第一个不跳过的跑抓取；
+  若那一跑在美东次日（次日 09:00 / 11:00 ET 的补定稿跑、或 Vercel 触发失效后迟到 5–10 小时的 GitHub cron），
+  下一次周抓仍会推迟一周。罕见，且「缺下次财报日」那条每日触发不受影响。
+  彻底修法是存 `session_date` 而不是 `now()`：改变 `last_event_fetch_at` 的语义（「最近一次尝试抓取的时刻」），是契约改动，单独做。
+- ~~**新 SQL 没有测试。**~~ **M26 已还**：假游标测试 `pipeline/tests/test_refresh_events.py`。
+  真库上的语义仍测不到（CI 无 Postgres），兜底是 keepalive 的不变式。
+- （pre-existing，M26 闸门 A 顺带发现）不变式用 `current_date`（UTC），keepalive 在 06:23Z 跑时 UTC 日期已是美东 + 1，
+  所以「10 天宽限」实际约 9 个美东日。目前只让告警早一天，留待观察。
