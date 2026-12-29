@@ -129,7 +129,7 @@ def rows_for_symbol(
         for fc in forecasts.values():
             if fc.status == "ok":
                 vals = [*fc.stored_quantiles("y"), fc.sigma, *(fc.touch or {}).values()]
-                if not all(np.isfinite(v) for v in vals):
+                if not all(v is not None and np.isfinite(v) for v in vals):
                     status = "fit_failed"
                     forecasts = {}
                     break
