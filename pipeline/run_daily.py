@@ -289,7 +289,15 @@ def _refresh_events(
             (session_date,),
         )
         awaiting_earnings = {row[0] for row in cur.fetchall()}
-        cur.execute("select symbol, last_event_fetch_at::date from private.fetch_state")
+        # **按美东取日期，不用 `::date`。** 后者按连接时区（Supabase 默认 UTC）取，
+        # 而 21:45 ET 的定稿跑已是 UTC 次日 —— 记下的日期比 session 晚一天，
+        # 「7 天内抓过就跳过」于是把下一次周抓推迟整整一周（MU：12-17 报完记成 12-18，
+        # 12-24 被跳过，要到 12-30）。与 session_date 同一时区比较，才是同一种「天」。
+        # 只覆盖常态（抓取发生在美东当天）：美东午夜之后的补跑仍会记成次日，见 BACKLOG M25。
+        cur.execute(
+            "select symbol, (last_event_fetch_at at time zone 'America/New_York')::date "
+            "from private.fetch_state"
+        )
         last_fetch = dict(cur.fetchall())
 
     ok = True
