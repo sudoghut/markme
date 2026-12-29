@@ -278,6 +278,17 @@ def _refresh_events(
             (session_date,),
         )
         nearest = dict(cur.fetchall())
+        # 期待财报、却没有未来财报行的标的 → 每天刷新（见 should_refresh 的第三行）。
+        # 判据与 invariants.sql 那条「必须有未来财报行」用同一张 symbols 表的
+        # expects_earnings，于是 ETF 不会被每天白抓。
+        cur.execute(
+            "select s.symbol from symbols s where s.expects_earnings "
+            "and not exists (select 1 from symbol_events e "
+            "where e.symbol = s.symbol and e.event_type = 'earnings' "
+            "and e.event_date >= %s)",
+            (session_date,),
+        )
+        awaiting_earnings = {row[0] for row in cur.fetchall()}
         cur.execute("select symbol, last_event_fetch_at::date from private.fetch_state")
         last_fetch = dict(cur.fetchall())
 
@@ -291,6 +302,7 @@ def _refresh_events(
             nearest_event=nearest.get(sym),
             refresh_weekday=cfg.app.events_refresh_weekday,
             within_days=cfg.app.events_refresh_within_days,
+            awaiting_next_earnings=sym in awaiting_earnings,
         ):
             continue
         ticker = yf.Ticker(sym)
